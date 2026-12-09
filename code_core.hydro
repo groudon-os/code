@@ -5359,7 +5359,7 @@ _gfx_vec_render:
         local title_l: i32 = _gfx_scale_q16(170, sc)
         local title_r: i32 = _gfx_scale_q16(right_lim_pt - 6, sc)
         if title_r > title_l + 24 then
-            blit.blit_set_clip(surf_dst, title_l, 0, title_r, hh)
+            blit.set_clip(surf_dst, title_l, 0, title_r, hh)
             local ls_t: LabelSpec
             ls_t.x = title_l
             ls_t.w = title_r - title_l
@@ -5398,7 +5398,7 @@ _gfx_vec_render:
                     draw_label(surf_dst, res, &ls_t, &st.subtitle[0], st.subtitle_len as u64)
                 end
             end
-            blit.blit_set_clip(surf_dst, 0, 0, nw, st.native_h)
+            blit.set_clip(surf_dst, 0, 0, nw, st.native_h)
         end
     end
 
@@ -5705,7 +5705,7 @@ _gfx_vec_render:
         if bh <= 0 then return end
         local sep_w: i32 = _gfx_scale_min1(1, sc)
 
-        blit.blit_set_clip(surf_dst, 0, by, sw, by + bh)
+        blit.set_clip(surf_dst, 0, by, sw, by + bh)
         blit.fill_rect(surf_dst, 0, by, sw - sep_w, bh, tc.side_bg)
         blit.fill_rect(surf_dst, sw - sep_w, by, sep_w, bh, tc.side_sep)
 
@@ -5764,7 +5764,7 @@ _gfx_vec_render:
             ry += row_h
             idx += 1
         end
-        blit.blit_set_clip(surf_dst, 0, 0, st.native_w, st.native_h)
+        blit.set_clip(surf_dst, 0, 0, st.native_w, st.native_h)
     end
 
     function paint_tab_bar(st: *const State, surf_dst: *blit.BlitSurface, res: *const RenderResources, tc: *const ThemeColors)
@@ -5886,7 +5886,7 @@ _gfx_vec_render:
             local lbl_x: i32 = slot_x + slot_sz + _gfx_scale_q16(4, sc)
             local lbl_w: i32 = (tx + tw - ro_pad) - lbl_x
             if lbl_w > 8 then
-                blit.blit_set_clip(surf_dst, lbl_x, ty, lbl_x + lbl_w, ty + th)
+                blit.set_clip(surf_dst, lbl_x, ty, lbl_x + lbl_w, ty + th)
                 local ls_t: LabelSpec
                 if is_act then ls_t.face = font.FACE_SANS_MEDIUM as u32 else ls_t.face = font.FACE_SANS_REGULAR as u32 end
                 ls_t.ppem_q6 = ((12 * sc) + 512) >> 10
@@ -5894,7 +5894,7 @@ _gfx_vec_render:
                 if is_act then ls_t.fg = tc.tab_fg else ls_t.fg = tc.tab_fg_dim end
                 ls_t.align = 0
                 draw_label(surf_dst, res, &ls_t, &st.tabs[i].name[0], st.tabs[i].name_len as u64)
-                blit.blit_set_clip(surf_dst, 0, 0, st.native_w, st.native_h)
+                blit.set_clip(surf_dst, 0, 0, st.native_w, st.native_h)
             end
             i += 1
         end
@@ -5955,7 +5955,7 @@ _gfx_vec_render:
         local btn_start_x: i32 = _gfx_scale_q16(st.log_w - 216, sc)
         local msg_w: i32 = btn_start_x - msg_x
         if msg_w > 16 then
-            blit.blit_set_clip(surf_dst, msg_x, fy, msg_x + msg_w, fy + fh)
+            blit.set_clip(surf_dst, msg_x, fy, msg_x + msg_w, fy + fh)
             local ls_m: LabelSpec
             ls_m.face = font.FACE_SANS_SEMIBOLD as u32
             ls_m.ppem_q6 = ((12 * sc) + 512) >> 10
@@ -5966,7 +5966,7 @@ _gfx_vec_render:
             ls_m.fg = fg_col
             ls_m.align = 0
             draw_label(surf_dst, res, &ls_m, &msg[0], mp as u64)
-            blit.blit_set_clip(surf_dst, 0, 0, st.native_w, st.native_h)
+            blit.set_clip(surf_dst, 0, 0, st.native_w, st.native_h)
         end
 
         local by: i32 = fy + _gfx_scale_q16(6, sc)
@@ -6094,7 +6094,7 @@ _gfx_vec_render:
         local tx: i32 = in_x + _gfx_scale_q16(8, sc)
         local tw: i32 = in_w - _gfx_scale_q16(14, sc)
         local in_ppem: u32 = ((12 * sc) + 512) >> 10
-        blit.blit_set_clip(surf_dst, tx, in_y, tx + tw, in_y + in_h)
+        blit.set_clip(surf_dst, tx, in_y, tx + tw, in_y + in_h)
         local ls_in: LabelSpec
         ls_in.face = font.FACE_MONO_REGULAR as u32
         ls_in.ppem_q6 = in_ppem
@@ -6150,7 +6150,7 @@ _gfx_vec_render:
             ls_hint.align = 2
             draw_label(surf_dst, res, &ls_hint, &mit.path[0], mit.path_len as u64)
         end
-        blit.blit_set_clip(surf_dst, 0, 0, st.native_w, st.native_h)
+        blit.set_clip(surf_dst, 0, 0, st.native_w, st.native_h)
 
         // Action button (Open / Save)
         local act_w: i32 = _gfx_scale_min1(56, sc)
@@ -6357,7 +6357,7 @@ _gfx_vec_render:
         local cw: i32 = st.native_w - sw
         if bh <= 0 or cw <= 0 then return end
 
-        blit.blit_set_clip(surf_dst, sw, top_px, st.native_w, top_px + bh)
+        blit.set_clip(surf_dst, sw, top_px, st.native_w, top_px + bh)
         blit.fill_rect(surf_dst, sw, top_px, cw, bh, tc.content_bg)
 
         local tx_pt: i32 = 0
@@ -6445,7 +6445,7 @@ _gfx_vec_render:
             end
             i += 1
         end
-        blit.blit_set_clip(surf_dst, 0, 0, st.native_w, st.native_h)
+        blit.set_clip(surf_dst, 0, 0, st.native_w, st.native_h)
     end
 
     function paint_gvec_preview(st: *State, surf_dst: *blit.BlitSurface, res: *const RenderResources, tc: *const ThemeColors)
@@ -6460,7 +6460,7 @@ _gfx_vec_render:
         local sep: i32 = _gfx_scale_min1(1, sc)
         local accent500: u32 = _gfx_accent_shade(st.accent, color.SHADE_500 as u32)
 
-        blit.blit_set_clip(surf_dst, px, py, st.native_w, py + ph)
+        blit.set_clip(surf_dst, px, py, st.native_w, py + ph)
         blit.fill_rect(surf_dst, px, py, sep, ph, tc.gutter_sep)
         blit.fill_rect(surf_dst, px + sep, py, pw - sep, ph, tc.side_bg)
 
@@ -6705,7 +6705,7 @@ _gfx_vec_render:
         ls_d.align = 0
         draw_label(surf_dst, res, &ls_d, &dmsg[0], dp_len as u64)
 
-        blit.blit_set_clip(surf_dst, 0, 0, st.native_w, st.native_h)
+        blit.set_clip(surf_dst, 0, 0, st.native_w, st.native_h)
     end
 
     function paint_editor_scrollbar(st: *const State, surf_dst: *blit.BlitSurface, tc: *const ThemeColors, ed_r: i32)
@@ -6979,9 +6979,9 @@ _gfx_vec_render:
             end
             ls.y = ry
             if hov then ls.fg = 0xFFFFFFFF else ls.fg = tc.hb_fg end
-            blit.blit_set_clip(surf_dst, ls.x, ry, ls.x + ls.w, ry + row_h)
+            blit.set_clip(surf_dst, ls.x, ry, ls.x + ls.w, ry + row_h)
             draw_label(surf_dst, res, &ls, &st.closed_tabs[i].path[0], st.closed_tabs[i].path_len as u64)
-            blit.blit_set_clip(surf_dst, 0, 0, st.native_w, st.native_h)
+            blit.set_clip(surf_dst, 0, 0, st.native_w, st.native_h)
             i += 1
         end
     end
@@ -7305,7 +7305,7 @@ _gfx_vec_render:
         local tab: *const TabDoc = &st.tabs[st.active_tab]
         local scroll_col: u32 = tab.scroll_col
 
-        blit.blit_set_clip(surf_dst, sx, body_y, ed_r, body_y + body_h)
+        blit.set_clip(surf_dst, sx, body_y, ed_r, body_y + body_h)
         blit.fill_rect(surf_dst, sx, body_y, gw, body_h, tc.gutter_bg)
         blit.fill_rect(surf_dst, sx + gw, body_y, sep_w, body_h, tc.gutter_sep)
         blit.fill_rect(surf_dst, sx + gw + sep_w, body_y, ed_r - (sx + gw + sep_w), body_h, tc.canvas_bg)
@@ -7373,7 +7373,7 @@ _gfx_vec_render:
                 _gfx_draw_rounded(surf_dst, &edot)
             end
 
-            blit.blit_set_clip(surf_dst, sx + gw + sep_w, body_y, ed_r, body_y + body_h)
+            blit.set_clip(surf_dst, sx + gw + sep_w, body_y, ed_r, body_y + body_h)
 
             local ls: u32 = tab.line_starts[ln]
             local le: u32 = line_end_pos(tab, ln)
@@ -7492,13 +7492,13 @@ _gfx_vec_render:
                 end
             end
 
-            blit.blit_set_clip(surf_dst, sx, body_y, ed_r, body_y + body_h)
+            blit.set_clip(surf_dst, sx, body_y, ed_r, body_y + body_h)
             row += 1
         end
 
         // Right-edge overlay vertical scrollbar inside editor viewport
         paint_editor_scrollbar(st, surf_dst, tc, ed_r)
-        blit.blit_set_clip(surf_dst, 0, 0, st.native_w, st.native_h)
+        blit.set_clip(surf_dst, 0, 0, st.native_w, st.native_h)
     end
 
     function paint_status_pill_bg(st: *const State, surf_dst: *blit.BlitSurface, tc: *const ThemeColors, sy: i32, pill: u8, active: bool)

@@ -35845,7 +35845,7 @@ paint_header:
             a3 := t0
             t0 = mem64[stack + frame.l5]
             a4 := t0
-            invoke blit.blit_set_clip
+            invoke blit.set_clip
             addr_stack @t0, frame.l51
             t0 += 8
             mem64[stack + frame.e0] = t0
@@ -36162,7 +36162,7 @@ paint_header:
             t0 += t1
             t0 = smem32[t0]
             a4 := t0
-            invoke blit.blit_set_clip
+            invoke blit.set_clip
             end
         .ret:
         end
@@ -41732,7 +41732,7 @@ paint_sidebar:
             t0 += t1
             t0 = sext32(t0)
             a4 := t0
-            invoke blit.blit_set_clip
+            invoke blit.set_clip
             t0 := r_s4
             a0 := t0
             t0 = 0
@@ -42232,7 +42232,7 @@ paint_sidebar:
             t0 += t1
             t0 = smem32[t0]
             a4 := t0
-            invoke blit.blit_set_clip
+            invoke blit.set_clip
         .ret:
         end
         ret
@@ -43325,7 +43325,7 @@ paint_tab_bar:
             t0 += t1
             t0 = sext32(t0)
             a4 := t0
-            invoke blit.blit_set_clip
+            invoke blit.set_clip
             t0 = mem64[stack + frame.l22]
             if t0 ~= 0 then
             addr_stack @t0, frame.l40
@@ -43452,7 +43452,7 @@ paint_tab_bar:
             t0 += t1
             t0 = smem32[t0]
             a4 := t0
-            invoke blit.blit_set_clip
+            invoke blit.set_clip
             end
             t0 := r_s4
             t0 += 1
@@ -44000,7 +44000,7 @@ paint_confirm_banner:
             t0 += t1
             t0 = sext32(t0)
             a4 := t0
-            invoke blit.blit_set_clip
+            invoke blit.set_clip
             addr_stack @t0, frame.l20
             mem64[stack + frame.e0] = t0
             t0 = 2
@@ -44086,7 +44086,7 @@ paint_confirm_banner:
             t0 += t1
             t0 = smem32[t0]
             a4 := t0
-            invoke blit.blit_set_clip
+            invoke blit.set_clip
             end
             t0 := r_s4
             mem64[stack + frame.e0] = t0
@@ -44942,7 +44942,7 @@ paint_path_bar:
             t0 += t1
             t0 = sext32(t0)
             a4 := t0
-            invoke blit.blit_set_clip
+            invoke blit.set_clip
             addr_stack @t0, frame.l24
             mem64[stack + frame.e0] = t0
             t0 = 4
@@ -45378,7 +45378,7 @@ paint_path_bar:
             t0 += t1
             t0 = smem32[t0]
             a4 := t0
-            invoke blit.blit_set_clip
+            invoke blit.set_clip
             t0 = 56
             a0 := t0
             t0 := r_s1
@@ -46953,7 +46953,7 @@ paint_welcome:
             t0 += t1
             t0 = sext32(t0)
             a4 := t0
-            invoke blit.blit_set_clip
+            invoke blit.set_clip
             t0 := r_s0
             a0 := t0
             t0 = mem64[stack + frame.l5]
@@ -47719,7 +47719,7 @@ paint_welcome:
             t0 += t1
             t0 = smem32[t0]
             a4 := t0
-            invoke blit.blit_set_clip
+            invoke blit.set_clip
         .ret:
         end
         ret
@@ -47852,7 +47852,7 @@ paint_gvec_preview:
             t0 += t1
             t0 = sext32(t0)
             a4 := t0
-            invoke blit.blit_set_clip
+            invoke blit.set_clip
             t0 := r_s3
             a0 := t0
             t0 = mem64[stack + frame.l7]
@@ -49900,7 +49900,7 @@ paint_gvec_preview:
             t0 += t1
             t0 = smem32[t0]
             a4 := t0
-            invoke blit.blit_set_clip
+            invoke blit.set_clip
         .ret:
         end
         ret
@@ -52619,7 +52619,7 @@ paint_closed_popover:
             t0 += t1
             t0 = sext32(t0)
             a4 := t0
-            invoke blit.blit_set_clip
+            invoke blit.set_clip
             t0 := r_s3
             a0 := t0
             t0 = mem64[stack + frame.l2]
@@ -52669,7 +52669,7 @@ paint_closed_popover:
             t0 += t1
             t0 = smem32[t0]
             a4 := t0
-            invoke blit.blit_set_clip
+            invoke blit.set_clip
             t0 := r_s0
             t0 += 1
             t0:32 := t0:32
@@ -55800,7 +55800,7 @@ paint_body:
             t0 += t1
             t0 = sext32(t0)
             a4 := t0
-            invoke blit.blit_set_clip
+            invoke blit.set_clip
             t0 = mem64[stack + frame.l1]
             a0 := t0
             t0 = mem64[stack + frame.l5]
@@ -56466,7 +56466,7 @@ paint_body:
             t0 += t1
             t0 = sext32(t0)
             a4 := t0
-            invoke blit.blit_set_clip
+            invoke blit.set_clip
             t0 := r_s2
             t0 += 8
             t0 = mem64[t0]
@@ -57628,7 +57628,7 @@ paint_body:
             t0 += t1
             t0 = sext32(t0)
             a4 := t0
-            invoke blit.blit_set_clip
+            invoke blit.set_clip
             t0 = mem64[stack + frame.l22]
             t0 += 1
             t0:32 := t0:32
@@ -57660,7 +57660,7 @@ paint_body:
             t0 += t1
             t0 = smem32[t0]
             a4 := t0
-            invoke blit.blit_set_clip
+            invoke blit.set_clip
         .ret:
         end
         ret
