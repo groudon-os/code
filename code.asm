@@ -40,7 +40,7 @@ export _start
 HANDLE_STORAGE_DIR = (1 << 16) | 7
 KEY_WINDOW         = 1
 FONT_CACHE_BYTES   = 262144                 // >= font.MIN_CACHE_BYTES (192,512 B)
-VEC_SCRATCH_BYTES  = 524288                 // 512 KiB GVEC v1 live preview & icon rasterizer scratch
+VEC_SCRATCH_BYTES  = 2097152                // 2 MiB GVEC v1 Retina live preview & icon rasterizer scratch
 GVP2_MAGIC_LE      = 0x32505647             // "GVP2"
 GFS_CHUNK_BYTES    = devt.GFS_BLOCK_SIZE    // 4096 B per WRITE_EXTENT op
 
@@ -76,11 +76,15 @@ assert RuntimeState.ALIGN == 8
 // Read-Only Data & BSS
 // ============================================================================
 
-STR_LOADED_LEN   = 11
-STR_NEW_LEN      = 24
-STR_NO_GFS_LEN   = 26
-STR_SAVE_ERR_LEN = 11
-STR_OPEN_ERR_LEN = 19
+STR_LOADED_LEN     = 11
+STR_NEW_LEN        = 24
+STR_NO_GFS_LEN     = 26
+STR_SAVE_ERR_LEN   = 11
+STR_OPEN_ERR_LEN   = 19
+STR_RO_FILE_LEN    = 25
+STR_RO_DIR_LEN     = 16
+STR_CUT_LIM_LEN    = 28
+STR_COPY_LIM_LEN   = 30
 
 region rodata, alloc, align=8
     str_init_title:   byte "Code - startup.lua", 0
@@ -104,6 +108,18 @@ region rodata, alloc, align=8
     byte 0
     str_open_err:     byte "Could not open file"
     assert $ - str_open_err == STR_OPEN_ERR_LEN
+    byte 0
+    str_ro_file:      byte "Read-only (file > 32 KiB)"
+    assert $ - str_ro_file == STR_RO_FILE_LEN
+    byte 0
+    str_ro_dir:       byte "Read-only folder"
+    assert $ - str_ro_dir == STR_RO_DIR_LEN
+    byte 0
+    str_cut_limit:    byte "Selection > 1 KiB: cut limit"
+    assert $ - str_cut_limit == STR_CUT_LIM_LEN
+    byte 0
+    str_copy_limit:   byte "Copied 1 KiB (clipboard limit)"
+    assert $ - str_copy_limit == STR_COPY_LIM_LEN
     byte 0
 
     emit deflate.rodata
@@ -572,39 +588,60 @@ region text, exec, align=16
         end
 
     // resolve_parent_dir(path_ptr, path_len, for_write) -> (ret0=dir_h or 0, ret1=base_off)
-    // If path has no '/', returns (HANDLE_STORAGE_DIR, 0). Otherwise opens parent dir via SYS_DIR_OPEN.
+    // Strips leading '/', iteratively walks ALL parent path components (closing intermediate handles),
+    // and returns (parent_dir_h, leaf_offset). Rejects empty leaf (returns 0, 0).
     align 4
     resolve_parent_dir:
         do
-            let pp @ abi.s0, pl @ abi.s1, fw @ abi.s2, slash @ abi.s3
+            let pp @ abi.s0, pl @ abi.s1, fw @ abi.s2, cur_dir @ abi.s3, pos @ abi.s4, scan @ abi.s5
             let a0 @ abi.arg0, a1 @ abi.arg1, a2 @ abi.arg2, a3 @ abi.arg3, a4 @ abi.arg4, a5 @ abi.arg5
             let r0 @ abi.ret0, r1 @ abi.ret1, t0 @ abi.t0, t1 @ abi.t1
 
-            frame save abi.lr, abi.s0, abi.s1, abi.s2, abi.s3, align 16
+            frame save abi.lr, abi.s0, abi.s1, abi.s2, abi.s3, abi.s4, abi.s5, align 16
                 pp := a0
                 pl := a1
                 fw := a2
-                slash = 0
-                t0 = 0
-                while t0 <u pl do
-                    t1 = mem8[pp + t0]
-                    if t1 == '/' then
-                        slash := t0
+                movi @cur_dir, HANDLE_STORAGE_DIR
+                pos = 0
+
+                // Strip leading '/' characters
+                while pos <u pl do
+                    t0 = mem8[pp + pos]
+                    if t0 ~= '/' then
                         break
                     end
-                    t0 += 1
+                    pos += 1
                 end
 
-                if slash == 0 then
-                    movi @r0, HANDLE_STORAGE_DIR
-                    r1 = 0
+            .walk_comp:
+                if pos >=u pl then
+                    goto .fail_close
+                end
+
+                // Find next '/' from pos..pl
+                scan := pos
+                while scan <u pl do
+                    t0 = mem8[pp + scan]
+                    if t0 == '/' then
+                        break
+                    end
+                    scan += 1
+                end
+
+                // No more '/' -> remaining slice [pos..pl) is the leaf filename!
+                if scan >=u pl then
+                    r0 := cur_dir
+                    r1 := pos
                     goto .done
                 end
 
+                // Component is [pos..scan); open subdirectory from cur_dir
                 a0 = sc.SYS_DIR_OPEN
-                movi @a1, HANDLE_STORAGE_DIR
+                a1 := cur_dir
                 a2 := pp
-                a3 := slash
+                a2 += pos
+                a3 := scan
+                a3 -= pos
                 if fw ~= 0 then
                     movi @a4, typ.RIGHT_READ | typ.RIGHT_WRITE | typ.RIGHT_ENUMERATE | typ.RIGHT_INSPECT | typ.RIGHT_FLUSH
                 else
@@ -613,18 +650,56 @@ region text, exec, align=16
                 a5 = 0
                 invoke usys.u_syscall5
                 if r1 ~= err.OK then
-                    r0 = 0
-                    r1 = 0
-                    goto .done
+                    goto .fail_close
                 end
-                r1 := slash
-                r1 += 1
+
+                // Close previous intermediate dir handle (never close HANDLE_STORAGE_DIR)
+                t0 := r0
+                movi @t1, HANDLE_STORAGE_DIR
+                if cur_dir ~= t1 then
+                    a0 = sc.SYS_HANDLE_CLOSE
+                    a1 := cur_dir
+                    a2 = 0
+                    a3 = 0
+                    a4 = 0
+                    a5 = 0
+                    cur_dir := t0
+                    invoke usys.u_syscall5
+                else
+                    cur_dir := t0
+                end
+
+                // Advance past '/' and any redundant consecutive '/'
+                pos := scan
+                pos += 1
+                while pos <u pl do
+                    t0 = mem8[pp + pos]
+                    if t0 ~= '/' then
+                        break
+                    end
+                    pos += 1
+                end
+                goto .walk_comp
+
+            .fail_close:
+                movi @t1, HANDLE_STORAGE_DIR
+                if cur_dir ~= t1 then
+                    a0 = sc.SYS_HANDLE_CLOSE
+                    a1 := cur_dir
+                    a2 = 0
+                    a3 = 0
+                    a4 = 0
+                    a5 = 0
+                    invoke usys.u_syscall5
+                end
+                r0 = 0
+                r1 = 0
             .done:
             end
             ret
         end
 
-    // gfs_load_path(path_ptr, path_len, open_new_tab) -> ret0 = 1 if loaded, 0 otherwise
+    // gfs_load_path(path_ptr, path_len, open_new_tab) -> ret0 = 0 fail, 1 loaded, 2 loaded read-only (>32 KiB)
     align 4
     gfs_load_path:
         do
@@ -632,7 +707,7 @@ region text, exec, align=16
             let a0 @ abi.arg0, a1 @ abi.arg1, a2 @ abi.arg2, a3 @ abi.arg3, a4 @ abi.arg4, a5 @ abi.arg5
             let r0 @ abi.ret0, r1 @ abi.ret1, t0 @ abi.t0, t1 @ abi.t1
 
-            frame save abi.lr, abi.s0, abi.s1, abi.s2, abi.s3, abi.s4, abi.s5, locals(map_va: u64, map_len: u64, fsize: u64, loaded_ok: u64, boff: u64), align 16
+            frame save abi.lr, abi.s0, abi.s1, abi.s2, abi.s3, abi.s4, abi.s5, locals(map_va: u64, map_len: u64, fsize: u64, loaded_ok: u64, boff: u64, is_trunc: u64), align 16
                 pp := a0
                 pl := a1
                 new_t := a2
@@ -645,6 +720,7 @@ region text, exec, align=16
                 mem64[stack + frame.fsize] = t0
                 mem64[stack + frame.loaded_ok] = t0
                 mem64[stack + frame.boff] = t0
+                mem64[stack + frame.is_trunc] = t0
 
                 addr @t0, rt
                 t1:32 = mem32[t0 + RuntimeState.has_storage]
@@ -695,6 +771,8 @@ region text, exec, align=16
                 movi @t0, core.TEXT_CAP - 1
                 if t1 >u t0 then
                     t1 := t0
+                    a0 = 1
+                    mem64[stack + frame.is_trunc] = a0
                 end
                 mem64[stack + frame.fsize] = t1
 
@@ -760,8 +838,22 @@ region text, exec, align=16
                     a2 = mem64[stack + frame.fsize]
                     invoke core.load_document
                 end
-                t0 = 1
-                mem64[stack + frame.loaded_ok] = t0
+
+                t0 = mem64[stack + frame.is_trunc]
+                if t0 ~= 0 then
+                    addr @a0, code_state
+                    a1 = 1
+                    invoke core.set_active_read_only
+                    addr @a0, code_state
+                    addr @a1, str_ro_file
+                    a2 = STR_RO_FILE_LEN
+                    invoke core.set_status
+                    t0 = 2
+                    mem64[stack + frame.loaded_ok] = t0
+                else
+                    t0 = 1
+                    mem64[stack + frame.loaded_ok] = t0
+                end
 
             .cleanup:
                 a2 = mem64[stack + frame.map_va]
@@ -826,7 +918,8 @@ region text, exec, align=16
             ret
         end
 
-    // gfs_save_file() — atomically commits active tab's text_buf to GFS via CoW transaction!
+    // gfs_save_file() -> ret0 = 1 if window should close after save, 0 otherwise
+    // Atomically commits active tab's text_buf to GFS via CoW transaction!
     align 4
     gfs_save_file:
         do
@@ -834,14 +927,32 @@ region text, exec, align=16
             let a0 @ abi.arg0, a1 @ abi.arg1, a2 @ abi.arg2, a3 @ abi.arg3, a4 @ abi.arg4, a5 @ abi.arg5
             let r0 @ abi.ret0, r1 @ abi.ret1, t0 @ abi.t0, t1 @ abi.t1
 
-            frame save abi.lr, abi.s0, abi.s1, abi.s2, abi.s3, abi.s4, abi.s5, locals(bptr: u64, blen: u64, tptr: u64, plen32: u32, tlen32: u32), align 16
+            frame save abi.lr, abi.s0, abi.s1, abi.s2, abi.s3, abi.s4, abi.s5, locals(bptr: u64, blen: u64, tptr: u64, save_err: u64, close_win: u64, plen32: u32, tlen32: u32), align 16
                 dir_h = 0
                 tx_id = 0
                 ok = 0
+                t0 = 0
+                mem64[stack + frame.save_err] = t0
+                mem64[stack + frame.close_win] = t0
+
+                // Guard files > 32 KiB (read-only) against silent truncation-on-save!
+                addr @a0, code_state
+                invoke core.active_is_read_only
+                if r0 ~= 0 then
+                    addr @a0, code_state
+                    invoke core.clear_close_after_save
+                    addr @a0, code_state
+                    addr @a1, str_ro_file
+                    a2 = STR_RO_FILE_LEN
+                    invoke core.set_status
+                    goto .done
+                end
 
                 addr @t0, rt
                 t1:32 = mem32[t0 + RuntimeState.has_storage]
                 if t1:32 == 0 then
+                    addr @a0, code_state
+                    invoke core.clear_close_after_save
                     addr @a0, code_state
                     addr @a1, str_no_gfs
                     a2 = STR_NO_GFS_LEN
@@ -883,6 +994,7 @@ region text, exec, align=16
                 a5 = 0
                 invoke usys.u_syscall5
                 if r1 ~= err.OK then
+                    mem64[stack + frame.save_err] = r1
                     goto .fail
                 end
                 tx_id := r0
@@ -912,6 +1024,7 @@ region text, exec, align=16
                 if r1 ~= err.OK then
                     t0 = err.ERR_EXISTS
                     if r1 ~= t0 then
+                        mem64[stack + frame.save_err] = r1
                         goto .abort_tx
                     end
                 end
@@ -953,6 +1066,7 @@ region text, exec, align=16
                 a5 = 0
                 invoke usys.u_syscall5
                 if r1 ~= err.OK then
+                    mem64[stack + frame.save_err] = r1
                     goto .abort_tx
                 end
 
@@ -971,6 +1085,7 @@ region text, exec, align=16
                 a5 = 0
                 invoke usys.u_syscall5
                 if r1 ~= err.OK then
+                    mem64[stack + frame.save_err] = r1
                     goto .abort_tx
                 end
                 tx_id = 0
@@ -984,18 +1099,25 @@ region text, exec, align=16
                 a5 = 0
                 invoke usys.u_syscall5
                 if r1 ~= err.OK then
+                    mem64[stack + frame.save_err] = r1
                     goto .fail
                 end
 
                 addr @t0, fs_ev_buf
                 t1:32 = mem32[t0 + ipc.PortEvent.status]
-                if t1:32 ~= err.OK then
+                // Sign-extend i32 status to compare against negative err codes
+                t1 <<= 32
+                t1 >>>= 32
+                if t1 ~= err.OK then
+                    mem64[stack + frame.save_err] = t1
                     goto .fail
                 end
 
                 ok = 1
                 addr @a0, code_state
                 invoke core.mark_saved
+                mem64[stack + frame.close_win] = r0
+                invoke populate_file_tree
                 goto .done
 
             .abort_tx:
@@ -1011,9 +1133,20 @@ region text, exec, align=16
             .fail:
                 if ok == 0 then
                     addr @a0, code_state
-                    addr @a1, str_save_err
-                    a2 = STR_SAVE_ERR_LEN
-                    invoke core.set_status
+                    invoke core.clear_close_after_save
+                    t0 = mem64[stack + frame.save_err]
+                    t1 = err.ERR_ACCESS
+                    if t0 == t1 then
+                        addr @a0, code_state
+                        addr @a1, str_ro_dir
+                        a2 = STR_RO_DIR_LEN
+                        invoke core.set_status
+                    else
+                        addr @a0, code_state
+                        addr @a1, str_save_err
+                        a2 = STR_SAVE_ERR_LEN
+                        invoke core.set_status
+                    end
                 end
             .done:
                 if dir_h ~= 0 then
@@ -1028,6 +1161,7 @@ region text, exec, align=16
                         invoke usys.u_syscall5
                     end
                 end
+                r0 = mem64[stack + frame.close_win]
             end
             ret
         end
@@ -1274,12 +1408,12 @@ region text, exec, align=16
                 end
                 invoke populate_file_tree
                 invoke gfs_load_active
-                if r0 ~= 0 then
+                if r0 == 1 then
                     addr @a0, code_state
                     addr @a1, str_loaded
                     a2 = STR_LOADED_LEN
                     invoke core.set_status
-                else
+                elseif r0 == 0 then
                     addr @a0, code_state
                     addr @a1, str_new_file
                     a2 = STR_NEW_LEN
@@ -1336,12 +1470,51 @@ region text, exec, align=16
                 a1:32 = mem32[stack + frame.plen]
                 a2 = 1
                 invoke gfs_load_path
-                if r0 ~= 0 then
+                if r0 == 1 then
                     addr @a0, code_state
                     addr @a1, str_loaded
                     a2 = STR_LOADED_LEN
                     invoke core.set_status
-                else
+                elseif r0 == 0 then
+                    addr @a0, code_state
+                    addr @a1, str_open_err
+                    a2 = STR_OPEN_ERR_LEN
+                    invoke core.set_status
+                end
+            .done:
+            end
+            ret
+        end
+
+    // open_path_file() — opens typed path from inline Ctrl+O Open bar
+    align 4
+    open_path_file:
+        do
+            let a0 @ abi.arg0, a1 @ abi.arg1, a2 @ abi.arg2
+            let r0 @ abi.ret0, t0 @ abi.t0, t1 @ abi.t1
+            frame save abi.lr, locals(plen: u32), align 16
+                addr @t0, rt
+                t1:32 = mem32[t0 + RuntimeState.has_storage]
+                if t1:32 == 0 then
+                    addr @a0, code_state
+                    addr @a1, str_no_gfs
+                    a2 = STR_NO_GFS_LEN
+                    invoke core.set_status
+                    goto .done
+                end
+                addr @a0, code_state
+                addr_stack @a1, frame.plen
+                invoke core.get_path_bar
+                a0 := r0
+                a1:32 = mem32[stack + frame.plen]
+                a2 = 1
+                invoke gfs_load_path
+                if r0 == 1 then
+                    addr @a0, code_state
+                    addr @a1, str_loaded
+                    a2 = STR_LOADED_LEN
+                    invoke core.set_status
+                elseif r0 == 0 then
                     addr @a0, code_state
                     addr @a1, str_open_err
                     a2 = STR_OPEN_ERR_LEN
@@ -1356,11 +1529,11 @@ region text, exec, align=16
     align 4
     dispatch_outcome:
         do
-            let act @ abi.s0, aux_v @ abi.s1, pser @ abi.s2
+            let act @ abi.s0, aux_v @ abi.s1, pser @ abi.s2, sel_len @ abi.s3
             let a0 @ abi.arg0, a1 @ abi.arg1, a2 @ abi.arg2
             let r0 @ abi.ret0, t0 @ abi.t0, t1 @ abi.t1
 
-            frame save abi.lr, abi.s0, abi.s1, abi.s2, align 16
+            frame save abi.lr, abi.s0, abi.s1, abi.s2, abi.s3, align 16
                 act:32 := a0:32
                 aux_v:32 := a1:32
                 pser:32 := a2:32
@@ -1386,7 +1559,15 @@ region text, exec, align=16
                     invoke window.begin_resize
                 elseif act:32 == core.ACTION_SAVE then
                     invoke gfs_save_file
-                    invoke flush_frame
+                    if r0 ~= 0 then
+                        movi @a0, proto.HANDLE_WINDOW
+                        invoke window.close
+                        addr @t0, rt
+                        t1 = 1
+                        mem32[t0 + RuntimeState.should_exit] = t1:32
+                    else
+                        invoke flush_frame
+                    end
                 elseif act:32 == core.ACTION_RELOAD then
                     invoke do_reload
                     invoke flush_frame
@@ -1394,18 +1575,54 @@ region text, exec, align=16
                     invoke flush_frame
                 elseif act:32 == core.ACTION_CLIPBOARD_COPY then
                     addr @a0, code_state
-                    addr @a1, clip_buf
-                    movi @a2, 1024
-                    invoke core.copy_selection
-                    if r0 ~= 0 then
-                        a2 := r0
-                        movi @a0, proto.HANDLE_WINDOW
-                        addr @a1, clip_buf
-                        invoke window.clipboard_set
+                    invoke core.selection_length
+                    sel_len := r0
+                    if sel_len ~= 0 then
                         if aux_v ~= 0 then
+                            // Cut: refuse destructive deletion if > 1024 B (window.clipboard_set inline cap) or read-only!
                             addr @a0, code_state
-                            invoke core.cut_delete_selection
-                            invoke flush_frame
+                            invoke core.active_is_read_only
+                            if r0 ~= 0 then
+                                addr @a0, code_state
+                                addr @a1, str_ro_file
+                                a2 = STR_RO_FILE_LEN
+                                invoke core.set_status
+                                invoke flush_frame
+                                goto .done_act
+                            end
+                            movi @t0, 1024
+                            if sel_len >u t0 then
+                                addr @a0, code_state
+                                addr @a1, str_cut_limit
+                                a2 = STR_CUT_LIM_LEN
+                                invoke core.set_status
+                                invoke flush_frame
+                                goto .done_act
+                            end
+                        end
+                        addr @a0, code_state
+                        addr @a1, clip_buf
+                        movi @a2, 1024
+                        invoke core.copy_selection
+                        if r0 ~= 0 then
+                            a2 := r0
+                            movi @a0, proto.HANDLE_WINDOW
+                            addr @a1, clip_buf
+                            invoke window.clipboard_set
+                            if aux_v ~= 0 then
+                                addr @a0, code_state
+                                invoke core.cut_delete_selection
+                                invoke flush_frame
+                            else
+                                movi @t0, 1024
+                                if sel_len >u t0 then
+                                    addr @a0, code_state
+                                    addr @a1, str_copy_limit
+                                    a2 = STR_COPY_LIM_LEN
+                                    invoke core.set_status
+                                    invoke flush_frame
+                                end
+                            end
                         end
                     end
                 elseif act:32 == core.ACTION_CLIPBOARD_PASTE then
@@ -1415,7 +1632,11 @@ region text, exec, align=16
                     a0 := aux_v
                     invoke open_tree_file
                     invoke flush_frame
+                elseif act:32 == core.ACTION_OPEN_PATH then
+                    invoke open_path_file
+                    invoke flush_frame
                 end
+            .done_act:
             end
             ret
         end
@@ -1549,12 +1770,12 @@ region text, exec, align=16
 
             // Load startup.lua from GFS if present; otherwise seed starter buffer
             invoke gfs_load_active
-            if r0 ~= 0 then
+            if r0 == 1 then
                 addr @a0, code_state
                 addr @a1, str_loaded
                 a2 = STR_LOADED_LEN
                 invoke core.set_status
-            else
+            elseif r0 == 0 then
                 addr @a0, code_state
                 invoke core.seed_default_document
                 addr @t0, rt
