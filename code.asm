@@ -34,6 +34,154 @@ end
 export _start
 
 // ============================================================================
+// Machine-Checked Dual-Arch Contracts (`sysv_x64` + `aapcs64`)
+// ============================================================================
+
+contract free_vmo
+    inputs    abi.arg0, abi.arg1, abi.arg2
+    outputs   none
+    clobbers  abi.volatile_gp, flags
+    stack_max 256
+    stack_net 0
+end
+
+contract map_asset_vmo
+    inputs    abi.arg0, abi.arg1, abi.arg2
+    outputs   abi.ret0, abi.ret1
+    clobbers  abi.volatile_gp, flags
+    stack_max 256
+    stack_net 0
+end
+
+contract init_assets
+    inputs    none
+    outputs   none
+    clobbers  abi.volatile_gp, flags
+    stack_max 1024
+    stack_net 0
+end
+
+contract init_storage
+    inputs    none
+    outputs   none
+    clobbers  abi.volatile_gp, flags
+    stack_max 256
+    stack_net 0
+end
+
+contract scan_dir_to_tree
+    inputs    abi.arg0, abi.arg1, abi.arg2
+    outputs   none
+    clobbers  abi.volatile_gp, flags
+    stack_max 512
+    stack_net 0
+end
+
+contract populate_file_tree
+    inputs    none
+    outputs   none
+    clobbers  abi.volatile_gp, flags
+    stack_max 1024
+    stack_net 0
+end
+
+contract resolve_parent_dir
+    inputs    abi.arg0, abi.arg1, abi.arg2
+    outputs   abi.ret0, abi.ret1
+    clobbers  abi.volatile_gp, flags
+    stack_max 256
+    stack_net 0
+end
+
+contract gfs_load_path
+    inputs    abi.arg0, abi.arg1, abi.arg2
+    outputs   abi.ret0
+    clobbers  abi.volatile_gp, flags
+    stack_max 1024
+    stack_net 0
+end
+
+contract gfs_load_active
+    inputs    none
+    outputs   abi.ret0
+    clobbers  abi.volatile_gp, flags
+    stack_max 1280
+    stack_net 0
+end
+
+contract gfs_save_file
+    inputs    none
+    outputs   abi.ret0
+    clobbers  abi.volatile_gp, flags
+    stack_max 1536
+    stack_net 0
+end
+
+contract ensure_pool_size
+    inputs    abi.arg0, abi.arg1
+    outputs   abi.ret0
+    clobbers  abi.volatile_gp, flags
+    stack_max 768
+    stack_net 0
+end
+
+contract flush_frame
+    inputs    none
+    outputs   none
+    clobbers  abi.volatile_gp, flags
+    stack_max 6144
+    stack_net 0
+end
+
+contract do_reload
+    inputs    none
+    outputs   none
+    clobbers  abi.volatile_gp, flags
+    stack_max 1536
+    stack_net 0
+end
+
+contract sync_cursor
+    inputs    none
+    outputs   none
+    clobbers  abi.volatile_gp, flags
+    stack_max 512
+    stack_net 0
+end
+
+contract open_tree_file
+    inputs    abi.arg0
+    outputs   none
+    clobbers  abi.volatile_gp, flags
+    stack_max 1536
+    stack_net 0
+end
+
+contract open_path_file
+    inputs    none
+    outputs   none
+    clobbers  abi.volatile_gp, flags
+    stack_max 1536
+    stack_net 0
+end
+
+contract dispatch_outcome
+    inputs    abi.arg0, abi.arg1, abi.arg2
+    outputs   none
+    clobbers  abi.volatile_gp, flags
+    stack_max 7168
+    stack_net 0
+end
+
+contract handle_window_event
+    inputs    abi.arg0, abi.arg1
+    outputs   none
+    clobbers  abi.volatile_gp, flags
+    stack_max 8192
+    stack_net 0
+end
+
+// ============================================================================
 // Constants & Runtime State Layout
 // ============================================================================
 
@@ -87,7 +235,7 @@ STR_CUT_LIM_LEN    = 28
 STR_COPY_LIM_LEN   = 30
 
 region rodata, alloc, align=8
-    str_init_title:   byte "Code - startup.lua", 0
+    str_init_title:   byte "startup.lua - Code", 0
     str_app_id:       byte "groudon.code", 0
     str_root_lbl:     byte "/", 0
     str_apps_dir:     byte "apps", 0
@@ -1739,12 +1887,49 @@ region text, exec, align=16
                         end
                     end
 
+                elseif kind == proto.EVENT_DROP then
+                    if blen >=u proto.DropEvent.SIZE then
+                        t0:32 = mem32[bufp + proto.DropEvent.kind]
+                        if t0:32 == 2 then
+                            t1:32 = mem32[bufp + proto.DropEvent.payload_len]
+                            if t1:32 ~= 0 then
+                                t0 := blen
+                                t0 -= proto.DropEvent.SIZE
+                                if t1 <=u t0 then
+                                    a0 := bufp
+                                    a0 += proto.DropEvent.SIZE
+                                    a1 := t1
+                                    a2 = 1
+                                    invoke gfs_load_path
+                                    if r0 == 1 then
+                                        addr @a0, code_state
+                                        addr @a1, str_loaded
+                                        a2 = STR_LOADED_LEN
+                                        invoke core.set_status
+                                    elseif r0 == 0 then
+                                        addr @a0, code_state
+                                        addr @a1, str_open_err
+                                        a2 = STR_OPEN_ERR_LEN
+                                        invoke core.set_status
+                                    end
+                                    invoke flush_frame
+                                end
+                            end
+                        end
+                    end
+
                 elseif kind == proto.EVENT_CLOSE_REQUESTED then
-                    movi @a0, proto.HANDLE_WINDOW
-                    invoke window.close
-                    addr @t0, rt
-                    t1 = 1
-                    mem32[t0 + RuntimeState.should_exit] = t1:32
+                    addr @a0, code_state
+                    invoke core.on_close_requested
+                    if r0 ~= 0 then
+                        movi @a0, proto.HANDLE_WINDOW
+                        invoke window.close
+                        addr @t0, rt
+                        t1 = 1
+                        mem32[t0 + RuntimeState.should_exit] = t1:32
+                    else
+                        invoke flush_frame
+                    end
                 end
             .done:
             end
@@ -1815,7 +2000,7 @@ region text, exec, align=16
             a5 = 0
             invoke usys.u_syscall5
 
-            // 3. Open pure-CSD toplevel Code window (880x560 logical)
+            // 3. Open pure-CSD toplevel Code window (850x550 logical, min 450x400)
             addr @a1, open_req
             a0 = 0
             t0 = 0
@@ -1827,13 +2012,13 @@ region text, exec, align=16
             mem32[a1 + proto.OpenRequest.role] = t0:32
             t0 = 6
             mem32[a1 + proto.OpenRequest.corner_radius] = t0:32
-            t0 = 880
+            t0 = 850
             mem32[a1 + proto.OpenRequest.width] = t0:32
-            t0 = 560
+            t0 = 550
             mem32[a1 + proto.OpenRequest.height] = t0:32
-            t0 = 480
+            t0 = 450
             mem32[a1 + proto.OpenRequest.min_width] = t0:32
-            t0 = 280
+            t0 = 400
             mem32[a1 + proto.OpenRequest.min_height] = t0:32
             t0 = proto.FLAG_RESIZABLE | proto.FLAG_CLOSABLE | proto.FLAG_MAXIMIZABLE | proto.FLAG_PREMUL_ALPHA | proto.FLAG_ROUNDED_CLIP
             mem32[a1 + proto.OpenRequest.surface_flags] = t0:32
