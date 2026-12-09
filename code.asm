@@ -4,7 +4,7 @@
 //   Slot 3:    HANDLE_WINDOW (ChannelEnd to porygon.gex)
 //   Slot 4:    HANDLE_FONTS  (RO VmObj of fonts.gfnt — supports raw or 8-byte length prefix)
 //   Slot 5:    HANDLE_ICONS  (RO VmObj of icons.gvp / core_icons.gvp — supports raw or 8-byte length prefix)
-//   Slot 7:    HANDLE_STORAGE_DIR (optional GFS root Dir for loading/saving startup.lua via CoW transactions)
+//   Slot 7:    HANDLE_STORAGE_DIR (optional GFS root Dir for browsing, loading & CoW saving files)
 
 import "l0/types.asm" as typ
 import "l0/mm_types.asm" as mm
@@ -40,7 +40,7 @@ export _start
 HANDLE_STORAGE_DIR = (1 << 16) | 7
 KEY_WINDOW         = 1
 FONT_CACHE_BYTES   = 262144                 // >= font.MIN_CACHE_BYTES (192,512 B)
-VEC_SCRATCH_BYTES  = 131072                 // 128 KiB GVEC icon rasterizer scratch
+VEC_SCRATCH_BYTES  = 524288                 // 512 KiB GVEC v1 live preview & icon rasterizer scratch
 GVP2_MAGIC_LE      = 0x32505647             // "GVP2"
 GFS_CHUNK_BYTES    = devt.GFS_BLOCK_SIZE    // 4096 B per WRITE_EXTENT op
 
@@ -67,7 +67,7 @@ struct RuntimeState, layout=c
     has_fonts:     u32                      // +0x80
     has_storage:   u32                      // +0x84
     should_exit:   u32                      // +0x88
-    _pad0:         u32                      // +0x8C
+    last_cursor:   u32                      // +0x8C
 end
 assert RuntimeState.SIZE == 0x90
 assert RuntimeState.ALIGN == 8
@@ -76,25 +76,34 @@ assert RuntimeState.ALIGN == 8
 // Read-Only Data & BSS
 // ============================================================================
 
-STR_LOADED_LEN   = 18
+STR_LOADED_LEN   = 11
 STR_NEW_LEN      = 24
 STR_NO_GFS_LEN   = 26
 STR_SAVE_ERR_LEN = 11
+STR_OPEN_ERR_LEN = 19
 
 region rodata, alloc, align=8
-    str_init_title:  byte "Code - startup.lua", 0
-    str_app_id:      byte "groudon.code", 0
-    str_loaded:      byte "Loaded startup.lua"
+    str_init_title:   byte "Code - startup.lua", 0
+    str_app_id:       byte "groudon.code", 0
+    str_root_lbl:     byte "/", 0
+    str_apps_dir:     byte "apps", 0
+    str_apps_lbl:     byte "/apps", 0
+    str_settings_dir: byte "settings", 0
+    str_settings_lbl: byte "/settings", 0
+    str_loaded:       byte "Loaded file"
     assert $ - str_loaded == STR_LOADED_LEN
     byte 0
-    str_new_file:    byte "New file (not saved yet)"
+    str_new_file:     byte "New file (not saved yet)"
     assert $ - str_new_file == STR_NEW_LEN
     byte 0
-    str_no_gfs:      byte "No storage folder attached"
+    str_no_gfs:       byte "No storage folder attached"
     assert $ - str_no_gfs == STR_NO_GFS_LEN
     byte 0
-    str_save_err:    byte "Save failed"
+    str_save_err:     byte "Save failed"
     assert $ - str_save_err == STR_SAVE_ERR_LEN
+    byte 0
+    str_open_err:     byte "Could not open file"
+    assert $ - str_open_err == STR_OPEN_ERR_LEN
     byte 0
 
     emit deflate.rodata
@@ -107,21 +116,25 @@ region rodata, alloc, align=8
 end
 
 region bss, write, nobits, align=16
-    rt:             reserve u8[RuntimeState.SIZE]
-    render_res:     reserve u8[core.RenderResources.SIZE]
-    code_state:     reserve u8[core.State.SIZE]
-    text_buf:       reserve u8[core.TEXT_CAP]
-    line_starts:    reserve u32[core.MAX_LINES]
-    font_svc:       reserve u8[font.Service.SIZE]
-    font_cache:     reserve u8[FONT_CACHE_BYTES]
-    vec_scratch:    reserve u8[VEC_SCRATCH_BYTES]
-    open_req:       reserve u8[proto.OpenRequest.SIZE]
-    ev_rx_buf:      reserve u8[ipc.CHAN_MAX_MSG_BYTES]
-    port_evs:       reserve u8[16 * ipc.PortEvent.SIZE]
-    damage_rects:   reserve u8[proto.MAX_DAMAGE_RECTS * proto.DamageRect.SIZE]
-    fs_stat_buf:    reserve u8[devt.FileStat.SIZE]
-    fs_txop_buf:    reserve u8[devt.FsTxOp.SIZE]
-    fs_ev_buf:      reserve u8[ipc.PortEvent.SIZE]
+    rt:              reserve u8[RuntimeState.SIZE]
+    render_res:      reserve u8[core.RenderResources.SIZE]
+    code_state:      reserve u8[core.State.SIZE]
+    all_texts:       reserve u8[core.MAX_TABS * core.TEXT_CAP]
+    all_lines:       reserve u32[core.MAX_TABS * core.MAX_LINES]
+    all_undos:       reserve u8[core.MAX_TABS * core.UNDO_CAP * core.UndoEntry.SIZE]
+    font_svc:        reserve u8[font.Service.SIZE]
+    font_cache:      reserve u8[FONT_CACHE_BYTES]
+    vec_scratch:     reserve u8[VEC_SCRATCH_BYTES]
+    open_req:        reserve u8[proto.OpenRequest.SIZE]
+    ev_rx_buf:       reserve u8[ipc.CHAN_MAX_MSG_BYTES]
+    port_evs:        reserve u8[16 * ipc.PortEvent.SIZE]
+    damage_rects:    reserve u8[proto.MAX_DAMAGE_RECTS * proto.DamageRect.SIZE]
+    clip_buf:        reserve u8[1024]
+    dir_entries_buf: reserve u8[32 * devt.DirEntry.SIZE]
+    path_scratch:    reserve u8[64]
+    fs_stat_buf:     reserve u8[devt.FileStat.SIZE]
+    fs_txop_buf:     reserve u8[devt.FsTxOp.SIZE]
+    fs_ev_buf:       reserve u8[ipc.PortEvent.SIZE]
 end
 
 // ============================================================================
@@ -379,35 +392,286 @@ region text, exec, align=16
             ret
         end
 
-    // gfs_load_file() -> ret0 = 1 if loaded from GFS, 0 otherwise
-    // Reads code_state.filename from HANDLE_STORAGE_DIR via SYS_FILE_OPEN + SYS_FILE_AS_VMO.
+    // scan_dir_to_tree(dir_h, prefix_ptr, prefix_len) — appends all files in dir_h to sidebar tree
     align 4
-    gfs_load_file:
+    scan_dir_to_tree:
         do
-            let fh @ abi.s0, vmo_h @ abi.s1, map_va @ abi.s2, map_len @ abi.s3, fsize @ abi.s4, ok @ abi.s5
+            let dir_h @ abi.s0, pfx_p @ abi.s1, pfx_l @ abi.s2, cnt @ abi.s3, idx @ abi.s4
             let a0 @ abi.arg0, a1 @ abi.arg1, a2 @ abi.arg2, a3 @ abi.arg3, a4 @ abi.arg4, a5 @ abi.arg5
             let r0 @ abi.ret0, r1 @ abi.ret1, t0 @ abi.t0, t1 @ abi.t1
 
-            frame save abi.lr, abi.s0, abi.s1, abi.s2, abi.s3, abi.s4, abi.s5, align 16
+            frame save abi.lr, abi.s0, abi.s1, abi.s2, abi.s3, abi.s4, align 16
+                dir_h := a0
+                pfx_p := a1
+                pfx_l := a2
+
+                a0 = sc.SYS_DIR_LIST
+                a1 := dir_h
+                addr @a2, dir_entries_buf
+                movi @a3, 32 * devt.DirEntry.SIZE
+                a4 = 0
+                a5 = 0
+                invoke usys.u_syscall5
+                if r1 ~= err.OK then
+                    goto .done
+                end
+                cnt := r0
+                if cnt >u 32 then
+                    cnt = 32
+                end
+
+                idx = 0
+                while idx <u cnt do
+                    t0 := idx
+                    t0 <<= 6
+                    addr @t1, dir_entries_buf
+                    t0 += t1
+                    t1 = mem16[t0 + devt.DirEntry.kind]
+                    if t1 == devt.GFS_INO_FILE then
+                        a3 = mem8[t0 + devt.DirEntry.name_len]
+                        if a3 ~= 0 then
+                            // Build full relative path into path_scratch: [prefix/]name
+                            addr @a4, path_scratch
+                            a5 = 0
+                            if pfx_l ~= 0 then
+                                a1 = 0
+                                while a1 <u pfx_l do
+                                    t1 = mem8[pfx_p + a1]
+                                    mem8[a4 + a5] = t1
+                                    a1 += 1
+                                    a5 += 1
+                                end
+                                t1 = '/'
+                                mem8[a4 + a5] = t1
+                                a5 += 1
+                            end
+                            a2 := t0
+                            a2 += devt.DirEntry.name
+                            a1 = 0
+                            while a1 <u a3 do
+                                if a5 >=u 63 then
+                                    break
+                                end
+                                t1 = mem8[a2 + a1]
+                                mem8[a4 + a5] = t1
+                                a1 += 1
+                                a5 += 1
+                            end
+                            addr @a0, code_state
+                            a1 = 1              // is_dir=0, indent=1
+                            invoke core.tree_add_item
+                        end
+                    end
+                    idx += 1
+                end
+            .done:
+            end
+            ret
+        end
+
+    // populate_file_tree() — populates sidebar with /, /settings, and /apps from Slot 7 GFS (or demo tree if diskless)
+    align 4
+    populate_file_tree:
+        do
+            let sub_h @ abi.s0
+            let a0 @ abi.arg0, a1 @ abi.arg1, a2 @ abi.arg2, a3 @ abi.arg3, a4 @ abi.arg4, a5 @ abi.arg5
+            let r0 @ abi.ret0, r1 @ abi.ret1, t0 @ abi.t0, t1 @ abi.t1
+
+            frame save abi.lr, abi.s0, align 16
+                addr @t0, rt
+                t1:32 = mem32[t0 + RuntimeState.has_storage]
+                if t1:32 == 0 then
+                    addr @a0, code_state
+                    invoke core.seed_demo_tree
+                    goto .done
+                end
+
+                addr @a0, code_state
+                invoke core.tree_clear
+
+                // 1. Root `/`
+                addr @a0, code_state
+                movi @a1, (1 << 8) | 0
+                addr @a2, str_root_lbl
+                a3 = 1
+                addr @a4, str_root_lbl
+                a5 = 0
+                invoke core.tree_add_item
+
+                movi @a0, HANDLE_STORAGE_DIR
+                a1 = 0
+                a2 = 0
+                invoke scan_dir_to_tree
+
+                // 2. `/settings`
+                a0 = sc.SYS_DIR_OPEN
+                movi @a1, HANDLE_STORAGE_DIR
+                addr @a2, str_settings_dir
+                a3 = 8
+                movi @a4, typ.RIGHT_READ | typ.RIGHT_ENUMERATE | typ.RIGHT_INSPECT
+                a5 = 0
+                invoke usys.u_syscall5
+                if r1 == err.OK then
+                    sub_h := r0
+                    addr @a0, code_state
+                    movi @a1, (1 << 8) | 0
+                    addr @a2, str_settings_lbl
+                    a3 = 9
+                    addr @a4, str_settings_dir
+                    a5 = 8
+                    invoke core.tree_add_item
+
+                    a0 := sub_h
+                    addr @a1, str_settings_dir
+                    a2 = 8
+                    invoke scan_dir_to_tree
+
+                    a0 = sc.SYS_HANDLE_CLOSE
+                    a1 := sub_h
+                    a2 = 0
+                    a3 = 0
+                    a4 = 0
+                    a5 = 0
+                    invoke usys.u_syscall5
+                end
+
+                // 3. `/apps`
+                a0 = sc.SYS_DIR_OPEN
+                movi @a1, HANDLE_STORAGE_DIR
+                addr @a2, str_apps_dir
+                a3 = 4
+                movi @a4, typ.RIGHT_READ | typ.RIGHT_ENUMERATE | typ.RIGHT_INSPECT
+                a5 = 0
+                invoke usys.u_syscall5
+                if r1 == err.OK then
+                    sub_h := r0
+                    addr @a0, code_state
+                    movi @a1, (1 << 8) | 0
+                    addr @a2, str_apps_lbl
+                    a3 = 5
+                    addr @a4, str_apps_dir
+                    a5 = 4
+                    invoke core.tree_add_item
+
+                    a0 := sub_h
+                    addr @a1, str_apps_dir
+                    a2 = 4
+                    invoke scan_dir_to_tree
+
+                    a0 = sc.SYS_HANDLE_CLOSE
+                    a1 := sub_h
+                    a2 = 0
+                    a3 = 0
+                    a4 = 0
+                    a5 = 0
+                    invoke usys.u_syscall5
+                end
+            .done:
+            end
+            ret
+        end
+
+    // resolve_parent_dir(path_ptr, path_len, for_write) -> (ret0=dir_h or 0, ret1=base_off)
+    // If path has no '/', returns (HANDLE_STORAGE_DIR, 0). Otherwise opens parent dir via SYS_DIR_OPEN.
+    align 4
+    resolve_parent_dir:
+        do
+            let pp @ abi.s0, pl @ abi.s1, fw @ abi.s2, slash @ abi.s3
+            let a0 @ abi.arg0, a1 @ abi.arg1, a2 @ abi.arg2, a3 @ abi.arg3, a4 @ abi.arg4, a5 @ abi.arg5
+            let r0 @ abi.ret0, r1 @ abi.ret1, t0 @ abi.t0, t1 @ abi.t1
+
+            frame save abi.lr, abi.s0, abi.s1, abi.s2, abi.s3, align 16
+                pp := a0
+                pl := a1
+                fw := a2
+                slash = 0
+                t0 = 0
+                while t0 <u pl do
+                    t1 = mem8[pp + t0]
+                    if t1 == '/' then
+                        slash := t0
+                        break
+                    end
+                    t0 += 1
+                end
+
+                if slash == 0 then
+                    movi @r0, HANDLE_STORAGE_DIR
+                    r1 = 0
+                    goto .done
+                end
+
+                a0 = sc.SYS_DIR_OPEN
+                movi @a1, HANDLE_STORAGE_DIR
+                a2 := pp
+                a3 := slash
+                if fw ~= 0 then
+                    movi @a4, typ.RIGHT_READ | typ.RIGHT_WRITE | typ.RIGHT_ENUMERATE | typ.RIGHT_INSPECT | typ.RIGHT_FLUSH
+                else
+                    movi @a4, typ.RIGHT_READ | typ.RIGHT_ENUMERATE | typ.RIGHT_INSPECT
+                end
+                a5 = 0
+                invoke usys.u_syscall5
+                if r1 ~= err.OK then
+                    r0 = 0
+                    r1 = 0
+                    goto .done
+                end
+                r1 := slash
+                r1 += 1
+            .done:
+            end
+            ret
+        end
+
+    // gfs_load_path(path_ptr, path_len, open_new_tab) -> ret0 = 1 if loaded, 0 otherwise
+    align 4
+    gfs_load_path:
+        do
+            let pp @ abi.s0, pl @ abi.s1, new_t @ abi.s2, dir_h @ abi.s3, fh @ abi.s4, vmo_h @ abi.s5
+            let a0 @ abi.arg0, a1 @ abi.arg1, a2 @ abi.arg2, a3 @ abi.arg3, a4 @ abi.arg4, a5 @ abi.arg5
+            let r0 @ abi.ret0, r1 @ abi.ret1, t0 @ abi.t0, t1 @ abi.t1
+
+            frame save abi.lr, abi.s0, abi.s1, abi.s2, abi.s3, abi.s4, abi.s5, locals(map_va: u64, map_len: u64, fsize: u64, loaded_ok: u64, boff: u64), align 16
+                pp := a0
+                pl := a1
+                new_t := a2
+                dir_h = 0
                 fh = 0
                 vmo_h = 0
-                map_va = 0
-                map_len = 0
-                fsize = 0
-                ok = 0
+                t0 = 0
+                mem64[stack + frame.map_va] = t0
+                mem64[stack + frame.map_len] = t0
+                mem64[stack + frame.fsize] = t0
+                mem64[stack + frame.loaded_ok] = t0
+                mem64[stack + frame.boff] = t0
 
                 addr @t0, rt
                 t1:32 = mem32[t0 + RuntimeState.has_storage]
                 if t1:32 == 0 then
                     goto .cleanup
                 end
+                if pl == 0 then
+                    goto .cleanup
+                end
 
-                addr @t0, code_state
+                a0 := pp
+                a1 := pl
+                a2 = 0
+                invoke resolve_parent_dir
+                if r0 == 0 then
+                    goto .cleanup
+                end
+                dir_h := r0
+                mem64[stack + frame.boff] = r1
+
+                t0 = mem64[stack + frame.boff]
                 a0 = sc.SYS_FILE_OPEN
-                movi @a1, HANDLE_STORAGE_DIR
-                a2 := t0
-                a2 += core.State.filename
-                a3:32 = mem32[t0 + core.State.filename_len]
+                a1 := dir_h
+                a2 := pp
+                a2 += t0
+                a3 := pl
+                a3 -= t0
                 a4 = typ.RIGHT_READ | typ.RIGHT_INSPECT
                 a5 = 0
                 invoke usys.u_syscall5
@@ -427,18 +691,29 @@ region text, exec, align=16
                     goto .cleanup
                 end
                 addr @t0, fs_stat_buf
-                fsize = mem64[t0 + devt.FileStat.size_bytes]
+                t1 = mem64[t0 + devt.FileStat.size_bytes]
                 movi @t0, core.TEXT_CAP - 1
-                if fsize >u t0 then
-                    fsize := t0
+                if t1 >u t0 then
+                    t1 := t0
                 end
+                mem64[stack + frame.fsize] = t1
 
-                if fsize == 0 then
-                    addr @a0, code_state
-                    a1 = 0
-                    a2 = 0
-                    invoke core.load_document
-                    ok = 1
+                if t1 == 0 then
+                    if new_t ~= 0 then
+                        addr @a0, code_state
+                        a1 := pp
+                        a2 := pl
+                        a3 = 0
+                        a4 = 0
+                        invoke core.open_or_focus_tab
+                    else
+                        addr @a0, code_state
+                        a1 = 0
+                        a2 = 0
+                        invoke core.load_document
+                    end
+                    t0 = 1
+                    mem64[stack + frame.loaded_ok] = t0
                     goto .cleanup
                 end
 
@@ -454,35 +729,46 @@ region text, exec, align=16
                 end
                 vmo_h := r0
 
-                map_len := fsize
-                map_len += 4095
+                t1 = mem64[stack + frame.fsize]
+                t1 += 4095
                 movi @t0, typ.PAGE_MASK
-                map_len &= t0
+                t1 &= t0
+                mem64[stack + frame.map_len] = t1
 
                 movi @a0, proto.HANDLE_SELF_SPACE
                 a1 = 0
                 a2 := vmo_h
                 a3 = 0
-                a4 := map_len
+                a4 := t1
                 a5 = mm.VM_PROT_READ
                 invoke usys.u_sys_vm_map
                 if r1 ~= err.OK then
                     goto .cleanup
                 end
-                map_va := r0
+                mem64[stack + frame.map_va] = r0
 
-                addr @a0, code_state
-                a1 := map_va
-                a2 := fsize
-                invoke core.load_document
-                ok = 1
+                if new_t ~= 0 then
+                    a3 := r0
+                    addr @a0, code_state
+                    a1 := pp
+                    a2 := pl
+                    a4 = mem64[stack + frame.fsize]
+                    invoke core.open_or_focus_tab
+                else
+                    a1 := r0
+                    addr @a0, code_state
+                    a2 = mem64[stack + frame.fsize]
+                    invoke core.load_document
+                end
+                t0 = 1
+                mem64[stack + frame.loaded_ok] = t0
 
             .cleanup:
-                if map_va ~= 0 then
+                a2 = mem64[stack + frame.map_va]
+                if a2 ~= 0 then
                     a0 = sc.SYS_VM_UNMAP
                     movi @a1, proto.HANDLE_SELF_SPACE
-                    a2 := map_va
-                    a3 := map_len
+                    a3 = mem64[stack + frame.map_len]
                     a4 = 0
                     a5 = 0
                     invoke usys.u_syscall5
@@ -505,20 +791,51 @@ region text, exec, align=16
                     a5 = 0
                     invoke usys.u_syscall5
                 end
-                r0 := ok
+                if dir_h ~= 0 then
+                    movi @t0, HANDLE_STORAGE_DIR
+                    if dir_h ~= t0 then
+                        a0 = sc.SYS_HANDLE_CLOSE
+                        a1 := dir_h
+                        a2 = 0
+                        a3 = 0
+                        a4 = 0
+                        a5 = 0
+                        invoke usys.u_syscall5
+                    end
+                end
+                r0 = mem64[stack + frame.loaded_ok]
             end
             ret
         end
 
-    // gfs_save_file() — atomically commits text_buf[0..text_len) to GFS via CoW transaction!
+    // gfs_load_active() -> ret0 = 1 if loaded active tab path from GFS
+    align 4
+    gfs_load_active:
+        do
+            let a0 @ abi.arg0, a1 @ abi.arg1, a2 @ abi.arg2
+            let r0 @ abi.ret0
+            frame save abi.lr, locals(plen: u32), align 16
+                addr @a0, code_state
+                addr_stack @a1, frame.plen
+                invoke core.get_active_path
+                a0 := r0
+                a1:32 = mem32[stack + frame.plen]
+                a2 = 0
+                invoke gfs_load_path
+            end
+            ret
+        end
+
+    // gfs_save_file() — atomically commits active tab's text_buf to GFS via CoW transaction!
     align 4
     gfs_save_file:
         do
-            let tx_id @ abi.s0, off @ abi.s1, dlen @ abi.s2, chunk @ abi.s3, ok @ abi.s4
+            let dir_h @ abi.s0, tx_id @ abi.s1, off @ abi.s2, dlen @ abi.s3, chunk @ abi.s4, ok @ abi.s5
             let a0 @ abi.arg0, a1 @ abi.arg1, a2 @ abi.arg2, a3 @ abi.arg3, a4 @ abi.arg4, a5 @ abi.arg5
             let r0 @ abi.ret0, r1 @ abi.ret1, t0 @ abi.t0, t1 @ abi.t1
 
-            frame save abi.lr, abi.s0, abi.s1, abi.s2, abi.s3, abi.s4, align 16
+            frame save abi.lr, abi.s0, abi.s1, abi.s2, abi.s3, abi.s4, abi.s5, locals(bptr: u64, blen: u64, tptr: u64, plen32: u32, tlen32: u32), align 16
+                dir_h = 0
                 tx_id = 0
                 ok = 0
 
@@ -532,12 +849,34 @@ region text, exec, align=16
                     goto .done
                 end
 
-                addr @t0, code_state
-                dlen:32 = mem32[t0 + core.State.text_len]
+                addr @a0, code_state
+                addr_stack @a1, frame.plen32
+                invoke core.get_active_path
+                mem64[stack + frame.bptr] = r0
+                a0 := r0
+                a1:32 = mem32[stack + frame.plen32]
+                a2 = 1
+                invoke resolve_parent_dir
+                if r0 == 0 then
+                    goto .fail
+                end
+                dir_h := r0
+                t0 = mem64[stack + frame.bptr]
+                t0 += r1
+                mem64[stack + frame.bptr] = t0
+                t1:32 = mem32[stack + frame.plen32]
+                t1 -= r1
+                mem64[stack + frame.blen] = t1
 
-                // 1. Begin GFS CoW transaction on HANDLE_STORAGE_DIR
+                addr @a0, code_state
+                addr_stack @a1, frame.tlen32
+                invoke core.get_active_text
+                mem64[stack + frame.tptr] = r0
+                dlen:32 = mem32[stack + frame.tlen32]
+
+                // 1. Begin GFS CoW transaction on parent dir handle
                 a0 = sc.SYS_FS_TX_BEGIN
-                movi @a1, HANDLE_STORAGE_DIR
+                a1 := dir_h
                 a2 = 0
                 a3 = 0
                 a4 = 0
@@ -558,15 +897,13 @@ region text, exec, align=16
                 end
                 t1 = devt.FS_TX_OP_CREATE_FILE
                 mem32[t0 + devt.FsTxOp.opcode] = t1:32
-                addr @a1, code_state
-                a2 := a1
-                a2 += core.State.filename
+                a2 = mem64[stack + frame.bptr]
                 mem64[t0 + devt.FsTxOp.path_ptr] = a2
-                a2:32 = mem32[a1 + core.State.filename_len]
+                a2 = mem64[stack + frame.blen]
                 mem32[t0 + devt.FsTxOp.path_len] = a2:32
 
                 a0 = sc.SYS_FS_TX_STAGE
-                movi @a1, HANDLE_STORAGE_DIR
+                a1 := dir_h
                 a2 := tx_id
                 addr @a3, fs_txop_buf
                 a4 = 0
@@ -579,7 +916,7 @@ region text, exec, align=16
                     end
                 end
 
-                // 3. Stage chunked WRITE_EXTENT (<= 4096 B per op; supports 0-byte empty file too)
+                // 3. Stage chunked WRITE_EXTENT (<= 4096 B per op)
                 off = 0
             .wr_chunk:
                 chunk := dlen
@@ -598,20 +935,18 @@ region text, exec, align=16
                 end
                 t1 = devt.FS_TX_OP_WRITE_EXTENT
                 mem32[t0 + devt.FsTxOp.opcode] = t1:32
-                addr @a1, code_state
-                a2 := a1
-                a2 += core.State.filename
+                a2 = mem64[stack + frame.bptr]
                 mem64[t0 + devt.FsTxOp.path_ptr] = a2
-                a2:32 = mem32[a1 + core.State.filename_len]
+                a2 = mem64[stack + frame.blen]
                 mem32[t0 + devt.FsTxOp.path_len] = a2:32
-                addr @a2, text_buf
+                a2 = mem64[stack + frame.tptr]
                 a2 += off
                 mem64[t0 + devt.FsTxOp.data_ptr] = a2
                 mem32[t0 + devt.FsTxOp.data_len] = chunk:32
                 mem32[t0 + devt.FsTxOp.file_off] = off:32
 
                 a0 = sc.SYS_FS_TX_STAGE
-                movi @a1, HANDLE_STORAGE_DIR
+                a1 := dir_h
                 a2 := tx_id
                 addr @a3, fs_txop_buf
                 a4 = 0
@@ -628,7 +963,7 @@ region text, exec, align=16
 
                 // 4. Commit on private fs_port_h & wait for terminal completion event
                 a0 = sc.SYS_FS_TX_COMMIT
-                movi @a1, HANDLE_STORAGE_DIR
+                a1 := dir_h
                 a2 := tx_id
                 addr @t0, rt
                 a3 = mem64[t0 + RuntimeState.fs_port_h]
@@ -666,7 +1001,7 @@ region text, exec, align=16
             .abort_tx:
                 if tx_id ~= 0 then
                     a0 = sc.SYS_FS_TX_ABORT
-                    movi @a1, HANDLE_STORAGE_DIR
+                    a1 := dir_h
                     a2 := tx_id
                     a3 = 0
                     a4 = 0
@@ -681,6 +1016,18 @@ region text, exec, align=16
                     invoke core.set_status
                 end
             .done:
+                if dir_h ~= 0 then
+                    movi @t0, HANDLE_STORAGE_DIR
+                    if dir_h ~= t0 then
+                        a0 = sc.SYS_HANDLE_CLOSE
+                        a1 := dir_h
+                        a2 = 0
+                        a3 = 0
+                        a4 = 0
+                        a5 = 0
+                        invoke usys.u_syscall5
+                    end
+                end
             end
             ret
         end
@@ -838,8 +1185,8 @@ region text, exec, align=16
                     a0 = 0
                     mem32[t0 + core.State.title_changed] = a0:32
                     movi @a0, proto.HANDLE_WINDOW
-                    a1 := t0
-                    a1 += core.State.title
+                    movi @a1, core.State.title
+                    a1 += t0
                     a2:32 = mem32[t0 + core.State.title_len]
                     invoke window.set_title
                 end
@@ -908,7 +1255,7 @@ region text, exec, align=16
             ret
         end
 
-    // do_reload() — reloads startup.lua from GFS (or reports status if unavailable)
+    // do_reload() — reloads active tab file from GFS & refreshes file tree
     align 4
     do_reload:
         do
@@ -925,7 +1272,8 @@ region text, exec, align=16
                     invoke core.set_status
                     goto .done
                 end
-                invoke gfs_load_file
+                invoke populate_file_tree
+                invoke gfs_load_active
                 if r0 ~= 0 then
                     addr @a0, code_state
                     addr @a1, str_loaded
@@ -942,12 +1290,75 @@ region text, exec, align=16
             ret
         end
 
+    // sync_cursor() — reports cursor shape changes to Porygon via window.set_cursor
+    align 4
+    sync_cursor:
+        do
+            let a0 @ abi.arg0, a1 @ abi.arg1
+            let r0 @ abi.ret0, t0 @ abi.t0, t1 @ abi.t1
+            frame save abi.lr, align 16
+                addr @a0, code_state
+                invoke core.desired_cursor
+                addr @t0, rt
+                t1:32 = mem32[t0 + RuntimeState.last_cursor]
+                if r0:32 ~= t1:32 then
+                    mem32[t0 + RuntimeState.last_cursor] = r0:32
+                    a1 := r0
+                    movi @a0, proto.HANDLE_WINDOW
+                    invoke window.set_cursor
+                end
+            end
+            ret
+        end
+
+    // open_tree_file(tree_idx) — opens clicked sidebar file from GFS (or demo sample if diskless)
+    align 4
+    open_tree_file:
+        do
+            let tidx @ abi.s0
+            let a0 @ abi.arg0, a1 @ abi.arg1, a2 @ abi.arg2
+            let r0 @ abi.ret0, t0 @ abi.t0, t1 @ abi.t1
+            frame save abi.lr, abi.s0, locals(plen: u32), align 16
+                tidx:32 := a0:32
+                addr @t0, rt
+                t1:32 = mem32[t0 + RuntimeState.has_storage]
+                if t1:32 == 0 then
+                    addr @a0, code_state
+                    a1 := tidx
+                    invoke core.open_demo_file
+                    goto .done
+                end
+                addr @a0, code_state
+                a1 := tidx
+                addr_stack @a2, frame.plen
+                invoke core.get_tree_path
+                a0 := r0
+                a1:32 = mem32[stack + frame.plen]
+                a2 = 1
+                invoke gfs_load_path
+                if r0 ~= 0 then
+                    addr @a0, code_state
+                    addr @a1, str_loaded
+                    a2 = STR_LOADED_LEN
+                    invoke core.set_status
+                else
+                    addr @a0, code_state
+                    addr @a1, str_open_err
+                    a2 = STR_OPEN_ERR_LEN
+                    invoke core.set_status
+                end
+            .done:
+            end
+            ret
+        end
+
     // dispatch_outcome(action, aux, press_serial)
     align 4
     dispatch_outcome:
         do
             let act @ abi.s0, aux_v @ abi.s1, pser @ abi.s2
-            let a0 @ abi.arg0, a1 @ abi.arg1, a2 @ abi.arg2, t0 @ abi.t0, t1 @ abi.t1
+            let a0 @ abi.arg0, a1 @ abi.arg1, a2 @ abi.arg2
+            let r0 @ abi.ret0, t0 @ abi.t0, t1 @ abi.t1
 
             frame save abi.lr, abi.s0, abi.s1, abi.s2, align 16
                 act:32 := a0:32
@@ -980,6 +1391,29 @@ region text, exec, align=16
                     invoke do_reload
                     invoke flush_frame
                 elseif act:32 == core.ACTION_REPAINT then
+                    invoke flush_frame
+                elseif act:32 == core.ACTION_CLIPBOARD_COPY then
+                    addr @a0, code_state
+                    addr @a1, clip_buf
+                    movi @a2, 1024
+                    invoke core.copy_selection
+                    if r0 ~= 0 then
+                        a2 := r0
+                        movi @a0, proto.HANDLE_WINDOW
+                        addr @a1, clip_buf
+                        invoke window.clipboard_set
+                        if aux_v ~= 0 then
+                            addr @a0, code_state
+                            invoke core.cut_delete_selection
+                            invoke flush_frame
+                        end
+                    end
+                elseif act:32 == core.ACTION_CLIPBOARD_PASTE then
+                    movi @a0, proto.HANDLE_WINDOW
+                    invoke window.clipboard_get
+                elseif act:32 == core.ACTION_OPEN_TREE_FILE then
+                    a0 := aux_v
+                    invoke open_tree_file
                     invoke flush_frame
                 end
             end
@@ -1043,6 +1477,7 @@ region text, exec, align=16
                     a1 := bufp
                     addr_stack @a3, frame.out
                     invoke core.on_pointer
+                    invoke sync_cursor
 
                     addr_stack @t0, frame.out
                     a0:32 = mem32[t0 + core.Outcome.action]
@@ -1065,6 +1500,24 @@ region text, exec, align=16
                     a2 = 0
                     invoke dispatch_outcome
 
+                elseif kind == proto.EVENT_CLIPBOARD_DATA then
+                    if blen >u proto.Header.SIZE then
+                        t0 := blen
+                        t0 -= proto.Header.SIZE
+                        t1:32 = mem32[bufp + proto.Header.aux]
+                        if t1 <u t0 then
+                            t0 := t1
+                        end
+                        if t0 ~= 0 then
+                            addr @a0, code_state
+                            a1 := bufp
+                            a1 += proto.Header.SIZE
+                            a2 := t0
+                            invoke core.paste_text
+                            invoke flush_frame
+                        end
+                    end
+
                 elseif kind == proto.EVENT_CLOSE_REQUESTED then
                     movi @a0, proto.HANDLE_WINDOW
                     invoke window.close
@@ -1084,16 +1537,18 @@ region text, exec, align=16
             let a0 @ abi.arg0, a1 @ abi.arg1, a2 @ abi.arg2, a3 @ abi.arg3, a4 @ abi.arg4, a5 @ abi.arg5
             let r0 @ abi.ret0, r1 @ abi.ret1, t0 @ abi.t0, t1 @ abi.t1
 
-            // 1. Initialize editor state, load optional RO fonts/icons, and probe GFS storage
+            // 1. Initialize multi-tab editor state, load optional RO fonts/icons, and probe GFS storage
             addr @a0, code_state
-            addr @a1, text_buf
-            addr @a2, line_starts
+            addr @a1, all_texts
+            addr @a2, all_lines
+            addr @a3, all_undos
             invoke core.init
             invoke init_assets
             invoke init_storage
+            invoke populate_file_tree
 
             // Load startup.lua from GFS if present; otherwise seed starter buffer
-            invoke gfs_load_file
+            invoke gfs_load_active
             if r0 ~= 0 then
                 addr @a0, code_state
                 addr @a1, str_loaded
@@ -1139,7 +1594,7 @@ region text, exec, align=16
             a5 = 0
             invoke usys.u_syscall5
 
-            // 3. Open pure-CSD toplevel Code window (780x540 logical)
+            // 3. Open pure-CSD toplevel Code window (880x560 logical)
             addr @a1, open_req
             a0 = 0
             t0 = 0
@@ -1151,13 +1606,13 @@ region text, exec, align=16
             mem32[a1 + proto.OpenRequest.role] = t0:32
             t0 = 6
             mem32[a1 + proto.OpenRequest.corner_radius] = t0:32
-            t0 = 780
+            t0 = 880
             mem32[a1 + proto.OpenRequest.width] = t0:32
-            t0 = 540
+            t0 = 560
             mem32[a1 + proto.OpenRequest.height] = t0:32
-            t0 = 360
+            t0 = 480
             mem32[a1 + proto.OpenRequest.min_width] = t0:32
-            t0 = 240
+            t0 = 280
             mem32[a1 + proto.OpenRequest.min_height] = t0:32
             t0 = proto.FLAG_RESIZABLE | proto.FLAG_CLOSABLE | proto.FLAG_MAXIMIZABLE | proto.FLAG_PREMUL_ALPHA | proto.FLAG_ROUNDED_CLIP
             mem32[a1 + proto.OpenRequest.surface_flags] = t0:32
