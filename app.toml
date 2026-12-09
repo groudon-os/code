@@ -1,0 +1,8 @@
+name = "Code"
+identifier = "groudon.code"
+summary = "Text and code editor"
+category = "Development"
+runtime = "gex"
+entry = "main.gex"
+icon = "icon.gvec"
+permissions = ["storage_folder"]

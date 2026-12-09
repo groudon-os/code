@@ -1,0 +1,1690 @@
+// user/apps/code/code_core.hydro — Native Hydro Code.app Editor Core, CSD Chrome & Syntax Renderer
+// Compiled by: .kyogre-pinned/hydro compile -t portable -I . user/apps/code/code_core.hydro -o user/apps/code/code_core.asm
+// Zero duplication: delegates all graphics, color ramps, typography, and GVEC icons to std/gfx/blit.asm & user/lib/gfx/*.asm.
+
+import "std/gfx/blit.asm" as blit
+import "user/lib/gfx/math.asm" as math
+import "user/lib/gfx/color.asm" as color
+import "user/lib/gfx/surface.asm" as surf
+import "user/lib/gfx/font.asm" as font
+import "user/lib/gfx/vector.asm" as vec
+import "user/lib/rayquaza/protocol.asm" as proto
+import "src/l0_abi/dev_types.asm" as devt
+
+// Zero-overhead 1-instruction tail_invoke bridges to user/lib/gfx/*.asm
+extern "asm" function _gfx_scale_q16(val: i32, sc: u32): i32
+extern "asm" function _gfx_scale_min1(val: i32, sc: u32): i32
+extern "asm" function _gfx_div_u64(num: u64, den: u64): u64
+extern "asm" function _gfx_accent_shade(accent_id: u32, shade_idx: u32): u32
+extern "asm" function _gfx_draw_rounded(s: *blit.BlitSurface, spec: *surf.RoundedBoxSpec)
+extern "asm" function _gfx_draw_bordered(s: *blit.BlitSurface, spec: *surf.RoundedBoxSpec)
+extern "asm" function _gfx_line_metrics(svc: *font.Service, face: u32, ppem_q6: u32, out_m: *font.LineMetrics): u64
+extern "asm" function _gfx_measure_text(svc: *font.Service, params: *font.DrawParams, ptr: *const u8, len: u64): i32
+extern "asm" function _gfx_draw_text(svc: *font.Service, s: *blit.BlitSurface, params: *font.DrawParams, ptr: *const u8, len: u64): i32
+extern "asm" function _gfx_pack_find(pack: *const u8, plen: u64, name: *const u8, nlen: u64, out_e: *vec.PackEntry): u64
+extern "asm" function _gfx_vec_render(s: *blit.BlitSurface, spec: *vec.RenderSpec): u64
+
+asm [=[
+contract _gfx_scale_q16
+    inputs    abi.arg0, abi.arg1
+    outputs   abi.ret0
+    clobbers  abi.volatile_gp, flags
+    stack_net 0
+end
+contract _gfx_scale_min1
+    inputs    abi.arg0, abi.arg1
+    outputs   abi.ret0
+    clobbers  abi.volatile_gp, flags
+    stack_net 0
+end
+contract _gfx_div_u64
+    inputs    abi.arg0, abi.arg1
+    outputs   abi.ret0
+    clobbers  abi.volatile_gp, flags
+    stack_net 0
+end
+contract _gfx_accent_shade
+    inputs    abi.arg0, abi.arg1
+    outputs   abi.ret0
+    clobbers  abi.volatile_gp, flags
+    stack_net 0
+end
+contract _gfx_draw_rounded
+    inputs    abi.arg0, abi.arg1
+    outputs   none
+    clobbers  abi.volatile_gp, flags
+    stack_net 0
+end
+contract _gfx_draw_bordered
+    inputs    abi.arg0, abi.arg1
+    outputs   none
+    clobbers  abi.volatile_gp, flags
+    stack_net 0
+end
+contract _gfx_line_metrics
+    inputs    abi.arg0, abi.arg1, abi.arg2, abi.arg3
+    outputs   abi.ret0
+    clobbers  abi.volatile_gp, flags
+    stack_net 0
+end
+contract _gfx_measure_text
+    inputs    abi.arg0, abi.arg1, abi.arg2, abi.arg3
+    outputs   abi.ret0
+    clobbers  abi.volatile_gp, flags
+    stack_net 0
+end
+contract _gfx_draw_text
+    inputs    abi.arg0, abi.arg1, abi.arg2, abi.arg3, abi.arg4
+    outputs   abi.ret0
+    clobbers  abi.volatile_gp, flags
+    stack_net 0
+end
+contract _gfx_pack_find
+    inputs    abi.arg0, abi.arg1, abi.arg2, abi.arg3, abi.arg4
+    outputs   abi.ret0
+    clobbers  abi.volatile_gp, flags
+    stack_net 0
+end
+contract _gfx_vec_render
+    inputs    abi.arg0, abi.arg1
+    outputs   abi.ret0
+    clobbers  abi.volatile_gp, flags
+    stack_net 0
+end
+]=]
+
+// ============================================================================
+// Constants & Limits
+// ============================================================================
+
+export const TEXT_CAP: u32          = 65536
+export const MAX_LINES: u32         = 4096
+export const HEADER_HEIGHT_PT: i32  = 38
+export const STATUS_HEIGHT_PT: i32  = 24
+export const GUTTER_WIDTH_PT: i32   = 48
+export const TEXT_PAD_X_PT: i32     = 10
+export const TEXT_PAD_Y_PT: i32     = 6
+export const RESIZE_BORDER_PT: i32  = 6
+export const DOUBLE_CLICK_NS: u64   = 400000000
+
+// Actions returned to code.asm
+export const ACTION_NONE: u32         = 0
+export const ACTION_CLOSE: u32        = 1
+export const ACTION_TOGGLE_MAX: u32   = 2
+export const ACTION_BEGIN_MOVE: u32   = 3
+export const ACTION_BEGIN_RESIZE: u32 = 4
+export const ACTION_SAVE: u32         = 5
+export const ACTION_RELOAD: u32       = 6
+export const ACTION_REPAINT: u32      = 7
+
+// HeaderBar interactive control IDs
+const CTRL_NONE: u8     = 0
+const CTRL_CLOSE: u8    = 1
+const CTRL_MAXIMIZE: u8 = 2
+const CTRL_SAVE: u8     = 3
+const CTRL_RELOAD: u8   = 4
+
+// USB HID Usage IDs (Page 0x07)
+const HID_KEY_A: u32     = 0x04
+const HID_KEY_E: u32     = 0x08
+const HID_KEY_R: u32     = 0x15
+const HID_KEY_S: u32     = 0x16
+const HID_ENTER: u32     = 0x28
+const HID_BACKSPACE: u32 = 0x2A
+const HID_TAB: u32       = 0x2B
+const HID_HOME: u32      = 0x4A
+const HID_PAGE_UP: u32   = 0x4B
+const HID_DELETE: u32    = 0x4C
+const HID_END: u32       = 0x4D
+const HID_PAGE_DOWN: u32 = 0x4E
+const HID_RIGHT: u32     = 0x4F
+const HID_LEFT: u32      = 0x50
+const HID_DOWN: u32      = 0x51
+const HID_UP: u32        = 0x52
+const HID_KP_ENTER: u32  = 0x58
+
+// ============================================================================
+// Data Structures
+// ============================================================================
+
+export struct RenderResources
+    fonts:       *font.Service
+    icons_pack:  *const u8
+    icons_len:   u64
+    scratch:     *u8
+    scratch_len: u64
+end
+
+export struct Outcome
+    action: u32
+    aux:    u32
+end
+
+struct IconBox
+    x:    i32
+    y:    i32
+    size: i32
+    tint: u32
+end
+
+struct LabelSpec
+    face:    u32
+    ppem_q6: u32
+    x:       i32
+    y:       i32
+    w:       i32
+    h:       i32
+    fg:      u32
+    align:   u32    // 0=left, 1=center, 2=right
+end
+
+struct ThemeColors
+    hb_top:      u32
+    hb_bot:      u32
+    hb_border:   u32
+    hb_hi:       u32
+    hb_fg:       u32
+    canvas_bg:   u32
+    canvas_fg:   u32
+    cur_line_bg: u32
+    gutter_bg:   u32
+    gutter_sep:  u32
+    gutter_fg:   u32
+    gutter_act:  u32
+    status_bg:   u32
+    status_sep:  u32
+    status_fg:   u32
+    tok_comment: u32
+    tok_string:  u32
+    tok_keyword: u32
+    tok_number:  u32
+end
+
+export struct State
+    text_buf:       *u8
+    line_starts:    *u32
+    text_len:       u32
+    line_count:     u32
+    cursor_pos:     u32
+    cursor_line:    u32
+    cursor_col:     u32
+    desired_col:    u32
+    scroll_line:    u32
+    visible_lines:  u32
+    modified:       u32
+    title_changed:  u32
+    log_w:          i32
+    log_h:          i32
+    native_w:       i32
+    native_h:       i32
+    scale_q16:      u32
+    theme:          u32
+    accent:         u32
+    focused:        u32
+    maximized:      u32
+    header_h_px:    i32
+    status_h_px:    i32
+    gutter_w_px:    i32
+    pad_x_px:       i32
+    pad_y_px:       i32
+    cell_w_px:      i32
+    cell_h_px:      i32
+    cell_ascent_px: i32
+    mono_ppem_q6:   u32
+    dirty_full:     u32
+    dirty_header:   u32
+    dirty_body:     u32
+    dirty_status:   u32
+    last_click_ns:  u64
+    last_click_x:   i32
+    last_click_y:   i32
+    ctrl_hover:     u8
+    ctrl_press:     u8
+    ctrl_inside:    u8
+    _pad0:          u8
+    filename_len:   u32
+    title_len:      u32
+    status_len:     u32
+    filename:       [32]u8
+    title:          [48]u8
+    status_msg:     [64]u8
+end
+
+region text
+
+    asm [=[
+align 4
+_gfx_scale_q16:
+    do
+        tail_invoke math.scale_q16
+    end
+align 4
+_gfx_scale_min1:
+    do
+        tail_invoke math.scale_q16_min1
+    end
+align 4
+_gfx_div_u64:
+    do
+        tail_invoke math.divide_unsigned_64
+    end
+align 4
+_gfx_accent_shade:
+    do
+        tail_invoke color.accent_shade
+    end
+align 4
+_gfx_draw_rounded:
+    do
+        frame save abi.lr, align 16
+            invoke surf.draw_rounded_box
+        end
+        ret
+    end
+align 4
+_gfx_draw_bordered:
+    do
+        frame save abi.lr, align 16
+            invoke surf.draw_bordered_box
+        end
+        ret
+    end
+align 4
+_gfx_line_metrics:
+    do
+        tail_invoke font.line_metrics
+    end
+align 4
+_gfx_measure_text:
+    do
+        tail_invoke font.measure_text
+    end
+align 4
+_gfx_draw_text:
+    do
+        tail_invoke font.draw_text
+    end
+align 4
+_gfx_pack_find:
+    do
+        frame save abi.lr, align 16
+            invoke vec.pack_find
+        end
+        ret
+    end
+align 4
+_gfx_vec_render:
+    do
+        frame save abi.lr, align 16
+            invoke vec.render
+        end
+        ret
+    end
+]=]
+
+    // ========================================================================
+    // Small String / Integer Formatting Helpers
+    // ========================================================================
+
+    function copy_bytes(dst: *u8, src: *const u8, len: u32)
+        local i: u32 = 0
+        while i < len do
+            dst[i] = src[i]
+            i += 1
+        end
+    end
+
+    function append_str(dst: *u8, pos: u32, cap: u32, src: *const u8, slen: u32): u32
+        local p: u32 = pos
+        local i: u32 = 0
+        while i < slen and p < cap do
+            dst[p] = src[i]
+            p += 1
+            i += 1
+        end
+        return p
+    end
+
+    function append_u32(dst: *u8, pos: u32, cap: u32, val: u32): u32
+        local rev: [16]u8
+        local cnt: u32 = 0
+        local v: u32 = val
+        if v == 0 then
+            if pos < cap then
+                dst[pos] = '0' as u8
+                return pos + 1
+            end
+            return pos
+        end
+        while v > 0 and cnt < 16 do
+            local q: u32 = _gfx_div_u64(v as u64, 10) as u32
+            local r: u32 = v - (q * 10)
+            rev[cnt] = (('0' as u32) + r) as u8
+            cnt += 1
+            v = q
+        end
+        local p: u32 = pos
+        while cnt > 0 and p < cap do
+            cnt -= 1
+            dst[p] = rev[cnt]
+            p += 1
+        end
+        return p
+    end
+
+    function rebuild_title(st: *State)
+        local p: u32 = 0
+        if st.modified ~= 0 then
+            // "• " (UTF-8: E2 80 A2 20)
+            st.title[0] = 0xE2
+            st.title[1] = 0x80
+            st.title[2] = 0xA2
+            st.title[3] = ' ' as u8
+            p = 4
+        end
+        // "Code — " (em-dash E2 80 94)
+        p = append_str(&st.title[0], p, 47, "Code ", 5)
+        if p + 4 <= 47 then
+            st.title[p] = 0xE2
+            st.title[p + 1] = 0x80
+            st.title[p + 2] = 0x94
+            st.title[p + 3] = ' ' as u8
+            p += 4
+        end
+        p = append_str(&st.title[0], p, 47, &st.filename[0], st.filename_len)
+        st.title[p] = 0
+        st.title_len = p
+        st.title_changed = 1
+        st.dirty_header = 1
+    end
+
+    export function set_status(st: *State, msg_ptr: *const u8, msg_len: u32)
+        local n: u32 = msg_len
+        if n > 63 then n = 63 end
+        copy_bytes(&st.status_msg[0], msg_ptr, n)
+        st.status_msg[n] = 0
+        st.status_len = n
+        st.dirty_status = 1
+    end
+
+    // ========================================================================
+    // Line Index & Cursor Maintenance
+    // ========================================================================
+
+    function rebuild_lines(st: *State)
+        st.line_starts[0] = 0
+        local lc: u32 = 1
+        local i: u32 = 0
+        while i < st.text_len and lc < MAX_LINES do
+            if st.text_buf[i] == 10 then
+                st.line_starts[lc] = i + 1
+                lc += 1
+            end
+            i += 1
+        end
+        st.line_count = lc
+
+        if st.cursor_pos > st.text_len then
+            st.cursor_pos = st.text_len
+        end
+
+        // Locate cursor_line via binary search over monotonic line_starts[0..lc)
+        local lo: u32 = 0
+        local hi: u32 = lc - 1
+        while lo < hi do
+            local mid: u32 = (lo + hi + 1) >> 1
+            if st.line_starts[mid] <= st.cursor_pos then
+                lo = mid
+            else
+                hi = mid - 1
+            end
+        end
+        st.cursor_line = lo
+        st.cursor_col = st.cursor_pos - st.line_starts[lo]
+    end
+
+    function line_end_pos(st: *const State, line: u32): u32
+        if line + 1 < st.line_count then
+            local next_s: u32 = st.line_starts[line + 1]
+            if next_s > 0 and st.text_buf[next_s - 1] == 10 then
+                return next_s - 1
+            end
+            return next_s
+        end
+        return st.text_len
+    end
+
+    function ensure_cursor_visible(st: *State)
+        local vis: u32 = st.visible_lines
+        if vis < 1 then vis = 1 end
+        if st.cursor_line < st.scroll_line then
+            st.scroll_line = st.cursor_line
+            st.dirty_body = 1
+        elseif st.cursor_line >= st.scroll_line + vis then
+            st.scroll_line = (st.cursor_line - vis) + 1
+            st.dirty_body = 1
+        end
+    end
+
+    // ========================================================================
+    // Initialization, Document Load & Configure
+    // ========================================================================
+
+    export function init(st: *State, text_buf: *u8, line_starts: *u32)
+        st.text_buf = text_buf
+        st.line_starts = line_starts
+        st.text_len = 0
+        st.line_count = 1
+        st.cursor_pos = 0
+        st.cursor_line = 0
+        st.cursor_col = 0
+        st.desired_col = 0
+        st.scroll_line = 0
+        st.visible_lines = 24
+        st.modified = 0
+        st.title_changed = 0
+        st.log_w = 780
+        st.log_h = 540
+        st.native_w = 780
+        st.native_h = 540
+        st.scale_q16 = math.SCALE_ONE as u32
+        st.theme = color.THEME_LIGHT as u32
+        st.accent = color.ACCENT_BLUE as u32
+        st.focused = 1
+        st.maximized = 0
+        st.header_h_px = HEADER_HEIGHT_PT
+        st.status_h_px = STATUS_HEIGHT_PT
+        st.gutter_w_px = GUTTER_WIDTH_PT
+        st.pad_x_px = TEXT_PAD_X_PT
+        st.pad_y_px = TEXT_PAD_Y_PT
+        st.cell_w_px = 8
+        st.cell_h_px = 18
+        st.cell_ascent_px = 13
+        st.mono_ppem_q6 = 13 * 64
+        st.dirty_full = 1
+        st.dirty_header = 1
+        st.dirty_body = 1
+        st.dirty_status = 1
+        st.last_click_ns = 0
+        st.last_click_x = 0
+        st.last_click_y = 0
+        st.ctrl_hover = CTRL_NONE
+        st.ctrl_press = CTRL_NONE
+        st.ctrl_inside = 0
+
+        local fname: *const u8 = "startup.lua"
+        copy_bytes(&st.filename[0], fname, 11)
+        st.filename[11] = 0
+        st.filename_len = 11
+        rebuild_title(st)
+        set_status(st, "Ready", 5)
+        rebuild_lines(st)
+    end
+
+    export function load_document(st: *State, data: *const u8, len: u32)
+        local n: u32 = len
+        if n > TEXT_CAP - 1 then n = TEXT_CAP - 1 end
+        copy_bytes(st.text_buf, data, n)
+        st.text_len = n
+        st.cursor_pos = 0
+        st.desired_col = 0
+        st.scroll_line = 0
+        st.modified = 0
+        rebuild_lines(st)
+        rebuild_title(st)
+        st.dirty_body = 1
+        st.dirty_status = 1
+    end
+
+    export function seed_default_document(st: *State)
+        local sample: *const u8 = "-- Groudon startup.lua\n-- Press Ctrl+S or click Save to commit changes to GFS.\n\nlocal function greet(name)\n    return \"Hello from \" .. name\nend\n\nlocal count = 42\nif count > 0 then\n    print(greet(\"Rayquaza Code.app\"))\nend\n"
+        local n: u32 = 0
+        while sample[n] ~= 0 do
+            n += 1
+        end
+        load_document(st, sample, n)
+    end
+
+    export function mark_saved(st: *State)
+        st.modified = 0
+        rebuild_title(st)
+        set_status(st, "Saved startup.lua", 17)
+    end
+
+    export function configure(st: *State, cfg: *const proto.ConfigureEvent, fonts: *font.Service)
+        local sc: u32 = cfg.scale_q16
+        if sc < 32768 then sc = math.SCALE_ONE as u32 end
+        st.log_w = cfg.width as i32
+        st.log_h = cfg.height as i32
+        st.native_w = cfg.native_width as i32
+        st.native_h = cfg.native_height as i32
+        st.scale_q16 = sc
+        st.theme = cfg.theme
+        st.accent = cfg.accent
+        if (cfg.states & (proto.STATE_FOCUSED as u32)) ~= 0 then
+            st.focused = 1
+        else
+            st.focused = 0
+        end
+        if (cfg.states & (proto.STATE_MAXIMIZED as u32)) ~= 0 then
+            st.maximized = 1
+        else
+            st.maximized = 0
+        end
+
+        st.header_h_px = _gfx_scale_min1(HEADER_HEIGHT_PT, sc)
+        st.status_h_px = _gfx_scale_min1(STATUS_HEIGHT_PT, sc)
+        st.gutter_w_px = _gfx_scale_min1(GUTTER_WIDTH_PT, sc)
+        st.pad_x_px = _gfx_scale_q16(TEXT_PAD_X_PT, sc)
+        st.pad_y_px = _gfx_scale_q16(TEXT_PAD_Y_PT, sc)
+
+        local ppem_q6: u32 = ((13 * sc) + 512) >> 10
+        if ppem_q6 < 8 * 64 then ppem_q6 = 8 * 64 end
+        st.mono_ppem_q6 = ppem_q6
+
+        local cw: i32 = _gfx_scale_min1(8, sc)
+        local ch: i32 = _gfx_scale_min1(18, sc)
+        local asc: i32 = _gfx_scale_min1(13, sc)
+        if (fonts as u64) ~= 0 then
+            local lm: font.LineMetrics
+            if _gfx_line_metrics(fonts, font.FACE_MONO_REGULAR as u32, ppem_q6, &lm) == 0 then
+                if lm.mono_adv >= 4 then cw = lm.mono_adv end
+                if lm.line_h_px >= 8 then ch = lm.line_h_px + _gfx_scale_min1(2, sc) end
+                if lm.ascent_px >= 4 then asc = lm.ascent_px end
+            end
+        end
+        st.cell_w_px = cw
+        st.cell_h_px = ch
+        st.cell_ascent_px = asc
+
+        local body_h: i32 = st.native_h - st.header_h_px - st.status_h_px - (st.pad_y_px * 2)
+        if body_h < ch then body_h = ch end
+        local vis: u32 = _gfx_div_u64(body_h as u64, ch as u64) as u32
+        if vis < 1 then vis = 1 end
+        st.visible_lines = vis
+        ensure_cursor_visible(st)
+        st.dirty_full = 1
+        st.dirty_header = 1
+        st.dirty_body = 1
+        st.dirty_status = 1
+    end
+
+    export function set_focus(st: *State, focused: u32)
+        local f: u32 = 0
+        if focused ~= 0 then f = 1 end
+        if st.focused ~= f then
+            st.focused = f
+            st.dirty_header = 1
+            st.dirty_body = 1
+        end
+    end
+
+    // ========================================================================
+    // Text Buffer Editing Operations
+    // ========================================================================
+
+    function encode_utf8(cp: u32, out: *u8): u32
+        if cp < 0x80 then
+            out[0] = cp as u8
+            return 1
+        elseif cp < 0x800 then
+            out[0] = (0xC0 | (cp >> 6)) as u8
+            out[1] = (0x80 | (cp & 0x3F)) as u8
+            return 2
+        elseif cp < 0x10000 then
+            out[0] = (0xE0 | (cp >> 12)) as u8
+            out[1] = (0x80 | ((cp >> 6) & 0x3F)) as u8
+            out[2] = (0x80 | (cp & 0x3F)) as u8
+            return 3
+        elseif cp <= 0x10FFFF then
+            out[0] = (0xF0 | (cp >> 18)) as u8
+            out[1] = (0x80 | ((cp >> 12) & 0x3F)) as u8
+            out[2] = (0x80 | ((cp >> 6) & 0x3F)) as u8
+            out[3] = (0x80 | (cp & 0x3F)) as u8
+            return 4
+        end
+        return 0
+    end
+
+    function insert_bytes(st: *State, src: *const u8, n: u32)
+        if n == 0 or st.text_len + n >= TEXT_CAP then return end
+        local pos: u32 = st.cursor_pos
+        local i: u32 = st.text_len
+        while i > pos do
+            i -= 1
+            st.text_buf[i + n] = st.text_buf[i]
+        end
+        local j: u32 = 0
+        while j < n do
+            st.text_buf[pos + j] = src[j]
+            j += 1
+        end
+        st.text_len += n
+        st.cursor_pos += n
+        if st.modified == 0 then
+            st.modified = 1
+            rebuild_title(st)
+        end
+        rebuild_lines(st)
+        st.desired_col = st.cursor_col
+        ensure_cursor_visible(st)
+        st.dirty_body = 1
+        st.dirty_status = 1
+    end
+
+    function insert_newline(st: *State)
+        // Auto-indent: count leading spaces on current line (up to 32)
+        local ls: u32 = st.line_starts[st.cursor_line]
+        local indent: u32 = 0
+        while ls + indent < st.cursor_pos and indent < 32 do
+            if st.text_buf[ls + indent] == (' ' as u8) then
+                indent += 1
+            else
+                break
+            end
+        end
+        local buf: [36]u8
+        buf[0] = 10
+        local k: u32 = 0
+        while k < indent do
+            buf[k + 1] = ' ' as u8
+            k += 1
+        end
+        insert_bytes(st, &buf[0], indent + 1)
+    end
+
+    function delete_range(st: *State, start_pos: u32, del_len: u32)
+        if del_len == 0 or start_pos + del_len > st.text_len then return end
+        local i: u32 = start_pos
+        while i + del_len < st.text_len do
+            st.text_buf[i] = st.text_buf[i + del_len]
+            i += 1
+        end
+        st.text_len -= del_len
+        st.cursor_pos = start_pos
+        if st.modified == 0 then
+            st.modified = 1
+            rebuild_title(st)
+        end
+        rebuild_lines(st)
+        st.desired_col = st.cursor_col
+        ensure_cursor_visible(st)
+        st.dirty_body = 1
+        st.dirty_status = 1
+    end
+
+    function backspace(st: *State)
+        if st.cursor_pos == 0 then return end
+        local p: u32 = st.cursor_pos - 1
+        // Step back over UTF-8 continuation bytes (10xxxxxx)
+        while p > 0 and (st.text_buf[p] & 0xC0) == 0x80 do
+            p -= 1
+        end
+        delete_range(st, p, st.cursor_pos - p)
+    end
+
+    function delete_forward(st: *State)
+        if st.cursor_pos >= st.text_len then return end
+        local p: u32 = st.cursor_pos + 1
+        while p < st.text_len and (st.text_buf[p] & 0xC0) == 0x80 do
+            p += 1
+        end
+        delete_range(st, st.cursor_pos, p - st.cursor_pos)
+    end
+
+    function move_left(st: *State)
+        if st.cursor_pos == 0 then return end
+        local p: u32 = st.cursor_pos - 1
+        while p > 0 and (st.text_buf[p] & 0xC0) == 0x80 do
+            p -= 1
+        end
+        st.cursor_pos = p
+        rebuild_lines(st)
+        st.desired_col = st.cursor_col
+        ensure_cursor_visible(st)
+        st.dirty_body = 1
+        st.dirty_status = 1
+    end
+
+    function move_right(st: *State)
+        if st.cursor_pos >= st.text_len then return end
+        local p: u32 = st.cursor_pos + 1
+        while p < st.text_len and (st.text_buf[p] & 0xC0) == 0x80 do
+            p += 1
+        end
+        st.cursor_pos = p
+        rebuild_lines(st)
+        st.desired_col = st.cursor_col
+        ensure_cursor_visible(st)
+        st.dirty_body = 1
+        st.dirty_status = 1
+    end
+
+    function move_to_line(st: *State, target_line: u32)
+        local ln: u32 = target_line
+        if ln >= st.line_count then ln = st.line_count - 1 end
+        local ls: u32 = st.line_starts[ln]
+        local le: u32 = line_end_pos(st, ln)
+        local llen: u32 = le - ls
+        local col: u32 = st.desired_col
+        if col > llen then col = llen end
+        st.cursor_pos = ls + col
+        rebuild_lines(st)
+        ensure_cursor_visible(st)
+        st.dirty_body = 1
+        st.dirty_status = 1
+    end
+
+    export function on_key(st: *State, ev: *const proto.KeyEvent, out: *Outcome)
+        out.action = ACTION_NONE
+        out.aux = 0
+        if (ev.key_flags & ((devt.KEY_DOWN as u32) | (devt.KEY_REPEAT as u32))) == 0 then
+            return
+        end
+
+        local hid: u32 = ev.hid_code
+        local mods: u32 = ev.modifiers
+
+        if (mods & (devt.MOD_CTRL as u32)) ~= 0 then
+            if hid == HID_KEY_S then
+                out.action = ACTION_SAVE
+                return
+            elseif hid == HID_KEY_R then
+                out.action = ACTION_RELOAD
+                return
+            elseif hid == HID_KEY_A then
+                st.cursor_pos = st.line_starts[st.cursor_line]
+                rebuild_lines(st)
+                st.desired_col = st.cursor_col
+                st.dirty_body = 1
+                st.dirty_status = 1
+                out.action = ACTION_REPAINT
+                return
+            elseif hid == HID_KEY_E then
+                st.cursor_pos = line_end_pos(st, st.cursor_line)
+                rebuild_lines(st)
+                st.desired_col = st.cursor_col
+                st.dirty_body = 1
+                st.dirty_status = 1
+                out.action = ACTION_REPAINT
+                return
+            end
+            return
+        end
+
+        if hid == HID_ENTER or hid == HID_KP_ENTER then
+            insert_newline(st)
+            out.action = ACTION_REPAINT
+        elseif hid == HID_BACKSPACE then
+            backspace(st)
+            out.action = ACTION_REPAINT
+        elseif hid == HID_DELETE then
+            delete_forward(st)
+            out.action = ACTION_REPAINT
+        elseif hid == HID_TAB then
+            insert_bytes(st, "    ", 4)
+            out.action = ACTION_REPAINT
+        elseif hid == HID_LEFT then
+            move_left(st)
+            out.action = ACTION_REPAINT
+        elseif hid == HID_RIGHT then
+            move_right(st)
+            out.action = ACTION_REPAINT
+        elseif hid == HID_UP then
+            if st.cursor_line > 0 then
+                move_to_line(st, st.cursor_line - 1)
+                out.action = ACTION_REPAINT
+            end
+        elseif hid == HID_DOWN then
+            if st.cursor_line + 1 < st.line_count then
+                move_to_line(st, st.cursor_line + 1)
+                out.action = ACTION_REPAINT
+            end
+        elseif hid == HID_HOME then
+            st.cursor_pos = st.line_starts[st.cursor_line]
+            rebuild_lines(st)
+            st.desired_col = st.cursor_col
+            st.dirty_body = 1
+            st.dirty_status = 1
+            out.action = ACTION_REPAINT
+        elseif hid == HID_END then
+            st.cursor_pos = line_end_pos(st, st.cursor_line)
+            rebuild_lines(st)
+            st.desired_col = st.cursor_col
+            st.dirty_body = 1
+            st.dirty_status = 1
+            out.action = ACTION_REPAINT
+        elseif hid == HID_PAGE_UP then
+            local step: u32 = st.visible_lines
+            if step == 0 then step = 10 end
+            if st.cursor_line > step then
+                move_to_line(st, st.cursor_line - step)
+            else
+                move_to_line(st, 0)
+            end
+            out.action = ACTION_REPAINT
+        elseif hid == HID_PAGE_DOWN then
+            local step: u32 = st.visible_lines
+            if step == 0 then step = 10 end
+            move_to_line(st, st.cursor_line + step)
+            out.action = ACTION_REPAINT
+        elseif ev.utf32 >= 0x20 then
+            local tmp: [4]u8
+            local n: u32 = encode_utf8(ev.utf32, &tmp[0])
+            if n > 0 then
+                insert_bytes(st, &tmp[0], n)
+                out.action = ACTION_REPAINT
+            end
+        end
+    end
+
+    // ========================================================================
+    // Pointer Hit-Testing (HeaderBar Close/Max/Save/Reload/Drag, 8-Edge Resize, Click-to-Caret & Scroll)
+    // ========================================================================
+
+    function detect_resize_edge(st: *const State, lx: i32, ly: i32): u32
+        if st.maximized ~= 0 then return 0 end
+        if lx < 0 or ly < 0 or lx >= st.log_w or ly >= st.log_h then return 0 end
+        local edges: u32 = 0
+        if lx < RESIZE_BORDER_PT then
+            edges |= proto.EDGE_LEFT as u32
+        elseif lx >= st.log_w - RESIZE_BORDER_PT then
+            edges |= proto.EDGE_RIGHT as u32
+        end
+        if ly < RESIZE_BORDER_PT then
+            edges |= proto.EDGE_TOP as u32
+        elseif ly >= st.log_h - RESIZE_BORDER_PT then
+            edges |= proto.EDGE_BOTTOM as u32
+        end
+        return edges
+    end
+
+    function hit_header_control(st: *const State, lx: i32, ly: i32): u8
+        if ly < 6 or ly >= 32 then return CTRL_NONE end
+        if ly >= 7 and ly < 31 then
+            if lx >= 6 and lx < 30 then return CTRL_CLOSE end
+            if lx >= st.log_w - 30 and lx < st.log_w - 6 then return CTRL_MAXIMIZE end
+        end
+        if lx >= st.log_w - 92 and lx < st.log_w - 36 then return CTRL_SAVE end
+        if lx >= st.log_w - 162 and lx < st.log_w - 98 then return CTRL_RELOAD end
+        return CTRL_NONE
+    end
+
+    export function on_pointer(st: *State, ev: *const proto.PointerEvent, now_ns: u64, out: *Outcome)
+        local kind: u32 = ev.kind
+        local button: u32 = ev.button
+        out.action = ACTION_NONE
+        out.aux = 0
+        local lx: i32 = ev.x_q8 >> 8
+        local ly: i32 = ev.y_q8 >> 8
+
+        if kind == (proto.POINTER_LEAVE as u32) then
+            if st.ctrl_hover ~= CTRL_NONE or st.ctrl_inside ~= 0 then
+                st.ctrl_hover = CTRL_NONE
+                st.ctrl_inside = 0
+                st.dirty_header = 1
+                out.action = ACTION_REPAINT
+            end
+            return
+        end
+
+        if kind == (proto.POINTER_SCROLL as u32) then
+            local dy: i32 = ev.scroll_y
+            if dy < 0 then
+                local step: u32 = 3
+                if st.scroll_line > step then st.scroll_line -= step else st.scroll_line = 0 end
+                st.dirty_body = 1
+                out.action = ACTION_REPAINT
+            elseif dy > 0 then
+                local max_sc: u32 = 0
+                if st.line_count > st.visible_lines then max_sc = st.line_count - st.visible_lines end
+                st.scroll_line += 3
+                if st.scroll_line > max_sc then st.scroll_line = max_sc end
+                st.dirty_body = 1
+                out.action = ACTION_REPAINT
+            end
+            return
+        end
+
+        local ctrl: u8 = hit_header_control(st, lx, ly)
+        if kind == (proto.POINTER_MOVE as u32) or kind == (proto.POINTER_ENTER as u32) then
+            local changed: bool = false
+            if st.ctrl_hover ~= ctrl then
+                st.ctrl_hover = ctrl
+                changed = true
+            end
+            if st.ctrl_press ~= CTRL_NONE then
+                local ins: u8 = 0
+                if ctrl == st.ctrl_press then ins = 1 end
+                if st.ctrl_inside ~= ins then
+                    st.ctrl_inside = ins
+                    changed = true
+                end
+            end
+            if changed then
+                st.dirty_header = 1
+                out.action = ACTION_REPAINT
+            end
+            return
+        end
+
+        if kind == (proto.POINTER_DOWN as u32) and button == 1 then
+            if ctrl ~= CTRL_NONE then
+                st.ctrl_press = ctrl
+                st.ctrl_inside = 1
+                st.dirty_header = 1
+                out.action = ACTION_REPAINT
+                return
+            end
+            local edges: u32 = detect_resize_edge(st, lx, ly)
+            if edges ~= 0 then
+                out.action = ACTION_BEGIN_RESIZE
+                out.aux = edges
+                return
+            end
+            if ly >= 0 and ly < HEADER_HEIGHT_PT then
+                local dx: i32 = lx - st.last_click_x
+                local dy: i32 = ly - st.last_click_y
+                if dx < 0 then dx = -dx end
+                if dy < 0 then dy = -dy end
+                if st.last_click_ns ~= 0 and now_ns >= st.last_click_ns and (now_ns - st.last_click_ns) <= DOUBLE_CLICK_NS and dx <= 6 and dy <= 6 then
+                    st.last_click_ns = 0
+                    out.action = ACTION_TOGGLE_MAX
+                    return
+                end
+                st.last_click_ns = now_ns
+                st.last_click_x = lx
+                st.last_click_y = ly
+                out.action = ACTION_BEGIN_MOVE
+                return
+            end
+
+            // Click inside editor body -> position caret at clicked (line, col)
+            if ly >= HEADER_HEIGHT_PT and ly < st.log_h - STATUS_HEIGHT_PT then
+                local px: i32 = _gfx_scale_q16(lx, st.scale_q16)
+                local py: i32 = _gfx_scale_q16(ly, st.scale_q16)
+                local rel_y: i32 = py - st.header_h_px - st.pad_y_px
+                if rel_y < 0 then rel_y = 0 end
+                local clicked_row: u32 = _gfx_div_u64(rel_y as u64, st.cell_h_px as u64) as u32
+                local target_ln: u32 = st.scroll_line + clicked_row
+                if target_ln >= st.line_count then target_ln = st.line_count - 1 end
+
+                local rel_x: i32 = px - st.gutter_w_px - st.pad_x_px + (st.cell_w_px >> 1)
+                if rel_x < 0 then rel_x = 0 end
+                local clicked_col: u32 = _gfx_div_u64(rel_x as u64, st.cell_w_px as u64) as u32
+                local ls: u32 = st.line_starts[target_ln]
+                local le: u32 = line_end_pos(st, target_ln)
+                local llen: u32 = le - ls
+                if clicked_col > llen then clicked_col = llen end
+                st.cursor_pos = ls + clicked_col
+                rebuild_lines(st)
+                st.desired_col = st.cursor_col
+                st.dirty_body = 1
+                st.dirty_status = 1
+                out.action = ACTION_REPAINT
+            end
+            return
+        end
+
+        if kind == (proto.POINTER_UP as u32) and button == 1 then
+            if st.ctrl_press ~= CTRL_NONE then
+                local pressed: u8 = st.ctrl_press
+                local inside: bool = (ctrl == pressed)
+                st.ctrl_press = CTRL_NONE
+                st.ctrl_inside = 0
+                st.dirty_header = 1
+                if inside then
+                    if pressed == CTRL_CLOSE then
+                        out.action = ACTION_CLOSE
+                        return
+                    elseif pressed == CTRL_MAXIMIZE then
+                        out.action = ACTION_TOGGLE_MAX
+                        return
+                    elseif pressed == CTRL_SAVE then
+                        out.action = ACTION_SAVE
+                        return
+                    elseif pressed == CTRL_RELOAD then
+                        out.action = ACTION_RELOAD
+                        return
+                    end
+                end
+                out.action = ACTION_REPAINT
+            end
+        end
+    end
+
+    // ========================================================================
+    // Theme Resolution & Authentic 1:1 elementary Code Renderer
+    // ========================================================================
+
+    function resolve_theme(st: *const State, tc: *ThemeColors)
+        if st.theme == (color.THEME_DARK as u32) then
+            if st.focused ~= 0 then
+                tc.hb_top = 0xFF3A3A3A
+                tc.hb_bot = 0xFF2F2F2F
+                tc.hb_hi = 0x20FFFFFF
+                tc.hb_fg = 0xFFEAEAEA
+            else
+                tc.hb_top = 0xFF313131
+                tc.hb_bot = 0xFF2C2C2C
+                tc.hb_hi = 0x10FFFFFF
+                tc.hb_fg = 0xFF9A9A9A
+            end
+            tc.hb_border = 0xFF181818
+            tc.canvas_bg = 0xFF1E1E1E
+            tc.canvas_fg = 0xFFEAEAEA
+            tc.cur_line_bg = 0xFF262A30
+            tc.gutter_bg = 0xFF252526
+            tc.gutter_sep = 0xFF333333
+            tc.gutter_fg = 0xFF6E737D
+            tc.gutter_act = 0xFFD4D4D4
+            tc.status_bg = 0xFF252526
+            tc.status_sep = 0xFF181818
+            tc.status_fg = 0xFFABACAE
+            tc.tok_comment = 0xFF7E8087
+            tc.tok_string = 0xFF9BDB4D
+            tc.tok_keyword = 0xFFCD9EF7
+            tc.tok_number = 0xFFFFA154
+        else
+            if st.focused ~= 0 then
+                tc.hb_top = 0xFFEDEDED
+                tc.hb_bot = 0xFFDFDFDF
+                tc.hb_hi = 0xFFFFFFFF
+                tc.hb_fg = 0xFF333333
+            else
+                tc.hb_top = 0xFFF2F2F2
+                tc.hb_bot = 0xFFECECEC
+                tc.hb_hi = 0xB0FFFFFF
+                tc.hb_fg = 0xFF7E8087
+            end
+            tc.hb_border = 0xFFB8B8B8
+            tc.canvas_bg = 0xFFFFFFFF
+            tc.canvas_fg = 0xFF333333
+            tc.cur_line_bg = 0xFFF2F6FC
+            tc.gutter_bg = 0xFFF5F5F5
+            tc.gutter_sep = 0xFFE0E0E0
+            tc.gutter_fg = 0xFF8A8D94
+            tc.gutter_act = 0xFF333333
+            tc.status_bg = 0xFFF2F2F2
+            tc.status_sep = 0xFFD4D4D4
+            tc.status_fg = 0xFF555761
+            tc.tok_comment = 0xFF6A737D
+            tc.tok_string = 0xFF3A9104
+            tc.tok_keyword = 0xFF7239B3
+            tc.tok_number = 0xFFCC3B02
+        end
+    end
+
+    function draw_icon(surf_dst: *blit.BlitSurface, res: *const RenderResources, name_ptr: *const u8, name_len: u64, ib: *const IconBox): bool
+        if (res.icons_pack as u64) == 0 or res.icons_len == 0 or (res.scratch as u64) == 0 or res.scratch_len == 0 then
+            return false
+        end
+        local entry: vec.PackEntry
+        if _gfx_pack_find(res.icons_pack, res.icons_len, name_ptr, name_len, &entry) ~= 0 then
+            return false
+        end
+        local rspec: vec.RenderSpec
+        rspec.src_ptr = entry.payload_ptr
+        rspec.src_len = entry.payload_len as u64
+        rspec.scratch_ptr = res.scratch as u64
+        rspec.scratch_len = res.scratch_len
+        rspec.dst_x = ib.x
+        rspec.dst_y = ib.y
+        rspec.dst_width = ib.size
+        rspec.dst_height = ib.size
+        rspec.tint_argb = ib.tint
+        if (entry.kind as u32) == (vec.PACK_KIND_DEFLATE as u32) then
+            rspec.flags = vec.RENDER_DEFLATE as u32
+        else
+            rspec.flags = 0
+        end
+        rspec.out_diag = 0
+        return _gfx_vec_render(surf_dst, &rspec) == 0
+    end
+
+    function draw_label(surf_dst: *blit.BlitSurface, res: *const RenderResources, spec: *const LabelSpec, text: *const u8, tlen: u64)
+        if (res.fonts as u64) == 0 or tlen == 0 or spec.w <= 0 or spec.h <= 0 then return end
+        local lm: font.LineMetrics
+        local asc: i32 = (spec.ppem_q6 >> 6) as i32
+        local lh: i32 = asc + 4
+        if _gfx_line_metrics(res.fonts, spec.face, spec.ppem_q6, &lm) == 0 then
+            asc = lm.ascent_px
+            if lm.line_h_px > 0 then lh = lm.line_h_px end
+        end
+        local dp: font.DrawParams
+        dp.face = spec.face
+        dp.ppem_q6 = spec.ppem_q6
+        dp.x_q6 = spec.x << 6
+        dp.base_y = spec.y + ((spec.h - lh) >> 1) + asc
+        dp.fg_argb = spec.fg
+        dp.flags = 0
+        dp.cell_w = 0
+        dp._pad = 0
+
+        if spec.align ~= 0 then
+            local tw_q6: i32 = _gfx_measure_text(res.fonts, &dp, text, tlen)
+            local tw: i32 = (tw_q6 + 63) >> 6
+            if spec.align == 1 and tw < spec.w then
+                dp.x_q6 = (spec.x + ((spec.w - tw) >> 1)) << 6
+            elseif spec.align == 2 and tw < spec.w then
+                dp.x_q6 = (spec.x + spec.w - tw) << 6
+            end
+        end
+        _gfx_draw_text(res.fonts, surf_dst, &dp, text, tlen)
+    end
+
+    function paint_header(st: *const State, surf_dst: *blit.BlitSurface, res: *const RenderResources, tc: *const ThemeColors)
+        local sc: u32 = st.scale_q16
+        local hh: i32 = st.header_h_px
+        local nw: i32 = st.native_w
+        local dark: bool = (st.theme == (color.THEME_DARK as u32))
+
+        local box: surf.RoundedBoxSpec
+        box.x = 0
+        box.y = 0
+        box.width = nw
+        box.height = hh
+        box.radius_px = 0
+        box._pad = 0
+        box.fill_top = tc.hb_top
+        box.fill_bottom = tc.hb_bot
+        box.border_color = 0
+        box.highlight_color = tc.hb_hi
+        _gfx_draw_bordered(surf_dst, &box)
+
+        local border_h: i32 = _gfx_scale_min1(1, sc)
+        if hh > border_h then
+            blit.fill_rect(surf_dst, 0, hh - border_h, nw, border_h, tc.hb_border)
+        end
+
+        local btn_sz: i32 = _gfx_scale_min1(24, sc)
+        local btn_y: i32 = (hh - btn_sz) >> 1
+        local btn_pad: i32 = _gfx_scale_q16(6, sc)
+        local icon_sz: i32 = _gfx_scale_min1(14, sc)
+
+        // 1. Close button (top-left)
+        local cx: i32 = btn_pad
+        if st.ctrl_hover == CTRL_CLOSE or (st.ctrl_press == CTRL_CLOSE and st.ctrl_inside ~= 0) then
+            local pill: surf.RoundedBoxSpec
+            pill.x = cx
+            pill.y = btn_y
+            pill.width = btn_sz
+            pill.height = btn_sz
+            pill.radius_px = btn_sz >> 1
+            pill._pad = 0
+            local tint: u32 = 0x16000000
+            if dark then tint = 0x1CFFFFFF end
+            if st.ctrl_press == CTRL_CLOSE and st.ctrl_inside ~= 0 then
+                if dark then tint = 0x32FFFFFF else tint = 0x26000000 end
+            end
+            pill.fill_top = tint
+            pill.fill_bottom = tint
+            pill.border_color = 0
+            pill.highlight_color = 0
+            _gfx_draw_rounded(surf_dst, &pill)
+        end
+        local cib: IconBox
+        cib.x = cx + ((btn_sz - icon_sz) >> 1)
+        cib.y = btn_y + ((btn_sz - icon_sz) >> 1)
+        cib.size = icon_sz
+        cib.tint = tc.hb_fg
+        if not draw_icon(surf_dst, res, "window-close-symbolic", 21, &cib) then
+            local ls_x: LabelSpec
+            ls_x.face = font.FACE_SANS_SEMIBOLD as u32
+            ls_x.ppem_q6 = ((13 * sc) + 512) >> 10
+            ls_x.x = cx
+            ls_x.y = btn_y
+            ls_x.w = btn_sz
+            ls_x.h = btn_sz
+            ls_x.fg = tc.hb_fg
+            ls_x.align = 1
+            draw_label(surf_dst, res, &ls_x, "x", 1)
+        end
+
+        // 2. Maximize / Restore button (top-right)
+        local mx: i32 = nw - btn_pad - btn_sz
+        if st.ctrl_hover == CTRL_MAXIMIZE or (st.ctrl_press == CTRL_MAXIMIZE and st.ctrl_inside ~= 0) then
+            local pill2: surf.RoundedBoxSpec
+            pill2.x = mx
+            pill2.y = btn_y
+            pill2.width = btn_sz
+            pill2.height = btn_sz
+            pill2.radius_px = btn_sz >> 1
+            pill2._pad = 0
+            local tint2: u32 = 0x16000000
+            if dark then tint2 = 0x1CFFFFFF end
+            if st.ctrl_press == CTRL_MAXIMIZE and st.ctrl_inside ~= 0 then
+                if dark then tint2 = 0x32FFFFFF else tint2 = 0x26000000 end
+            end
+            pill2.fill_top = tint2
+            pill2.fill_bottom = tint2
+            pill2.border_color = 0
+            pill2.highlight_color = 0
+            _gfx_draw_rounded(surf_dst, &pill2)
+        end
+        local mib: IconBox
+        mib.x = mx + ((btn_sz - icon_sz) >> 1)
+        mib.y = btn_y + ((btn_sz - icon_sz) >> 1)
+        mib.size = icon_sz
+        mib.tint = tc.hb_fg
+        local drew_max: bool = false
+        if st.maximized ~= 0 then
+            drew_max = draw_icon(surf_dst, res, "window-restore-symbolic", 23, &mib)
+        else
+            drew_max = draw_icon(surf_dst, res, "window-maximize-symbolic", 24, &mib)
+        end
+        if not drew_max then
+            local bsq: surf.RoundedBoxSpec
+            bsq.x = mib.x + 2
+            bsq.y = mib.y + 2
+            bsq.width = icon_sz - 4
+            bsq.height = icon_sz - 4
+            bsq.radius_px = 1
+            bsq._pad = 0
+            bsq.fill_top = 0
+            bsq.fill_bottom = 0
+            bsq.border_color = tc.hb_fg
+            bsq.highlight_color = 0
+            _gfx_draw_bordered(surf_dst, &bsq)
+        end
+
+        // 3. Save suggested-action button (elementary Aqua accent gradient)
+        local save_x: i32 = _gfx_scale_q16(st.log_w - 92, sc)
+        local save_y: i32 = _gfx_scale_q16(6, sc)
+        local save_w: i32 = _gfx_scale_min1(56, sc)
+        local save_h: i32 = _gfx_scale_min1(26, sc)
+        local rad4: i32 = _gfx_scale_min1(4, sc)
+
+        local sbox: surf.RoundedBoxSpec
+        sbox.x = save_x
+        sbox.y = save_y
+        sbox.width = save_w
+        sbox.height = save_h
+        sbox.radius_px = rad4
+        sbox._pad = 0
+        if st.focused ~= 0 then
+            local a300: u32 = _gfx_accent_shade(st.accent, color.SHADE_300 as u32)
+            local a500: u32 = _gfx_accent_shade(st.accent, color.SHADE_500 as u32)
+            local a700: u32 = _gfx_accent_shade(st.accent, color.SHADE_700 as u32)
+            local a900: u32 = _gfx_accent_shade(st.accent, color.SHADE_900 as u32)
+            if st.ctrl_press == CTRL_SAVE and st.ctrl_inside ~= 0 then
+                sbox.fill_top = a700
+                sbox.fill_bottom = a700
+                sbox.border_color = a900
+                sbox.highlight_color = 0x20FFFFFF
+            elseif st.ctrl_hover == CTRL_SAVE then
+                sbox.fill_top = a300
+                sbox.fill_bottom = a300
+                sbox.border_color = a700
+                sbox.highlight_color = 0x48FFFFFF
+            else
+                sbox.fill_top = a300
+                sbox.fill_bottom = a500
+                sbox.border_color = a700
+                sbox.highlight_color = 0x38FFFFFF
+            end
+        else
+            if dark then
+                sbox.fill_top = 0xFF3E3E3E
+                sbox.fill_bottom = 0xFF383838
+                sbox.border_color = 0xFF222222
+            else
+                sbox.fill_top = 0xFFE2E2E2
+                sbox.fill_bottom = 0xFFD8D8D8
+                sbox.border_color = 0xFFBFBFBF
+            end
+            sbox.highlight_color = 0
+        end
+        _gfx_draw_bordered(surf_dst, &sbox)
+
+        local ls_save: LabelSpec
+        ls_save.face = font.FACE_SANS_SEMIBOLD as u32
+        ls_save.ppem_q6 = ((12 * sc) + 512) >> 10
+        ls_save.x = save_x
+        ls_save.y = save_y
+        ls_save.w = save_w
+        ls_save.h = save_h
+        if st.focused ~= 0 then ls_save.fg = 0xFFFFFFFF else ls_save.fg = tc.hb_fg end
+        ls_save.align = 1
+        draw_label(surf_dst, res, &ls_save, "Save", 4)
+
+        // 4. Reload flat tool button
+        local rel_x: i32 = _gfx_scale_q16(st.log_w - 162, sc)
+        local rel_w: i32 = _gfx_scale_min1(64, sc)
+        if st.ctrl_hover == CTRL_RELOAD or (st.ctrl_press == CTRL_RELOAD and st.ctrl_inside ~= 0) then
+            local rbox: surf.RoundedBoxSpec
+            rbox.x = rel_x
+            rbox.y = save_y
+            rbox.width = rel_w
+            rbox.height = save_h
+            rbox.radius_px = rad4
+            rbox._pad = 0
+            local rtint: u32 = 0x16000000
+            if dark then rtint = 0x1CFFFFFF end
+            if st.ctrl_press == CTRL_RELOAD and st.ctrl_inside ~= 0 then
+                if dark then rtint = 0x2CFFFFFF else rtint = 0x24000000 end
+            end
+            rbox.fill_top = rtint
+            rbox.fill_bottom = rtint
+            if dark then rbox.border_color = 0x28FFFFFF else rbox.border_color = 0x28000000 end
+            rbox.highlight_color = 0
+            _gfx_draw_bordered(surf_dst, &rbox)
+        end
+
+        local ls_rel: LabelSpec
+        ls_rel.face = font.FACE_SANS_MEDIUM as u32
+        ls_rel.ppem_q6 = ((12 * sc) + 512) >> 10
+        ls_rel.x = rel_x
+        ls_rel.y = save_y
+        ls_rel.w = rel_w
+        ls_rel.h = save_h
+        ls_rel.fg = tc.hb_fg
+        ls_rel.align = 1
+        draw_label(surf_dst, res, &ls_rel, "Reload", 6)
+
+        // 5. Centered title ("Code — startup.lua") clipped cleanly between Close and Reload
+        local title_l: i32 = cx + btn_sz + _gfx_scale_q16(8, sc)
+        local title_r: i32 = rel_x - _gfx_scale_q16(8, sc)
+        if title_r > title_l then
+            blit.blit_set_clip(surf_dst, title_l, 0, title_r, hh)
+            local ls_t: LabelSpec
+            ls_t.face = font.FACE_SANS_SEMIBOLD as u32
+            ls_t.ppem_q6 = ((13 * sc) + 512) >> 10
+            ls_t.x = title_l
+            ls_t.y = 0
+            ls_t.w = title_r - title_l
+            ls_t.h = hh
+            ls_t.fg = tc.hb_fg
+            ls_t.align = 1
+            draw_label(surf_dst, res, &ls_t, &st.title[0], st.title_len as u64)
+            blit.blit_set_clip(surf_dst, 0, 0, nw, st.native_h)
+        end
+    end
+
+    // Lightweight Lua / Hydro keyword classifier for crisp syntax tinting
+    function is_ident_char(ch: u8): bool
+        if ch >= ('a' as u8) and ch <= ('z' as u8) then return true end
+        if ch >= ('A' as u8) and ch <= ('Z' as u8) then return true end
+        if ch >= ('0' as u8) and ch <= ('9' as u8) then return true end
+        return ch == ('_' as u8)
+    end
+
+    function tok_eq(p: *const u8, len: u32, lit: *const u8, llen: u32): bool
+        if len ~= llen then return false end
+        local i: u32 = 0
+        while i < len do
+            if p[i] ~= lit[i] then return false end
+            i += 1
+        end
+        return true
+    end
+
+    function is_keyword(p: *const u8, len: u32): bool
+        if len < 2 or len > 8 then return false end
+        if tok_eq(p, len, "if", 2) or tok_eq(p, len, "do", 2) or tok_eq(p, len, "in", 2) or tok_eq(p, len, "or", 2) then return true end
+        if tok_eq(p, len, "end", 3) or tok_eq(p, len, "for", 3) or tok_eq(p, len, "nil", 3) or tok_eq(p, len, "and", 3) or tok_eq(p, len, "not", 3) then return true end
+        if tok_eq(p, len, "then", 4) or tok_eq(p, len, "else", 4) or tok_eq(p, len, "true", 4) then return true end
+        if tok_eq(p, len, "local", 5) or tok_eq(p, len, "while", 5) or tok_eq(p, len, "false", 5) or tok_eq(p, len, "const", 5) then return true end
+        if tok_eq(p, len, "return", 6) or tok_eq(p, len, "elseif", 6) or tok_eq(p, len, "import", 6) or tok_eq(p, len, "export", 6) or tok_eq(p, len, "struct", 6) then return true end
+        if tok_eq(p, len, "function", 8) then return true end
+        return false
+    end
+
+    function paint_code_line(st: *const State, surf_dst: *blit.BlitSurface, res: *const RenderResources, tc: *const ThemeColors, line_idx: u32, row_y: i32)
+        if (res.fonts as u64) == 0 then return end
+        local ls: u32 = st.line_starts[line_idx]
+        local le: u32 = line_end_pos(st, line_idx)
+        local llen: u32 = le - ls
+        if llen == 0 then return end
+
+        local ptr: *const u8 = ((st.text_buf as u64) + (ls as u64)) as *const u8
+        local ox: i32 = st.gutter_w_px + st.pad_x_px
+        local cw: i32 = st.cell_w_px
+        local base_y: i32 = row_y + st.cell_ascent_px
+
+        local dp: font.DrawParams
+        dp.face = font.FACE_MONO_REGULAR as u32
+        dp.ppem_q6 = st.mono_ppem_q6
+        dp.base_y = base_y
+        dp.flags = (font.FLAG_LCD_RGB as u32) | (font.FLAG_MONO_GRID as u32)
+        dp.cell_w = cw
+        dp._pad = 0
+
+        local i: u32 = 0
+        while i < llen do
+            local ch: u8 = ptr[i]
+            local tok_start: u32 = i
+            local col_argb: u32 = tc.canvas_fg
+
+            if (ch == ('-' as u8) and i + 1 < llen and ptr[i + 1] == ('-' as u8)) or (ch == ('/' as u8) and i + 1 < llen and ptr[i + 1] == ('/' as u8)) then
+                // Line comment to end of line
+                col_argb = tc.tok_comment
+                i = llen
+            elseif ch == ('"' as u8) or ch == 39 then
+                // Quoted string literal
+                local q: u8 = ch
+                col_argb = tc.tok_string
+                i += 1
+                while i < llen do
+                    if ptr[i] == ('\\' as u8) and i + 1 < llen then
+                        i += 2
+                    elseif ptr[i] == q then
+                        i += 1
+                        break
+                    else
+                        i += 1
+                    end
+                end
+            elseif ch >= ('0' as u8) and ch <= ('9' as u8) then
+                col_argb = tc.tok_number
+                i += 1
+                while i < llen and (is_ident_char(ptr[i]) or ptr[i] == ('.' as u8)) do
+                    i += 1
+                end
+            elseif is_ident_char(ch) then
+                i += 1
+                while i < llen and is_ident_char(ptr[i]) do
+                    i += 1
+                end
+                local tptr: *const u8 = ((ptr as u64) + (tok_start as u64)) as *const u8
+                if is_keyword(tptr, i - tok_start) then
+                    col_argb = tc.tok_keyword
+                end
+            else
+                i += 1
+                while i < llen do
+                    local c2: u8 = ptr[i]
+                    if is_ident_char(c2) or c2 == ('"' as u8) or c2 == 39 or c2 == ('-' as u8) or c2 == ('/' as u8) then
+                        break
+                    end
+                    i += 1
+                end
+            end
+
+            local rx: i32 = ox + ((tok_start as i32) * cw)
+            if rx >= st.native_w then break end
+            dp.x_q6 = rx << 6
+            dp.fg_argb = col_argb
+            local run_ptr: *const u8 = ((ptr as u64) + (tok_start as u64)) as *const u8
+            _gfx_draw_text(res.fonts, surf_dst, &dp, run_ptr, (i - tok_start) as u64)
+        end
+    end
+
+    function paint_body(st: *const State, surf_dst: *blit.BlitSurface, res: *const RenderResources, tc: *const ThemeColors)
+        local sc: u32 = st.scale_q16
+        local body_y: i32 = st.header_h_px
+        local body_h: i32 = st.native_h - st.header_h_px - st.status_h_px
+        if body_h <= 0 then return end
+        local gw: i32 = st.gutter_w_px
+        local sep_w: i32 = _gfx_scale_min1(1, sc)
+
+        blit.blit_set_clip(surf_dst, 0, body_y, st.native_w, body_y + body_h)
+
+        // Gutter + Canvas backgrounds
+        blit.fill_rect(surf_dst, 0, body_y, gw, body_h, tc.gutter_bg)
+        blit.fill_rect(surf_dst, gw, body_y, sep_w, body_h, tc.gutter_sep)
+        blit.fill_rect(surf_dst, gw + sep_w, body_y, st.native_w - gw - sep_w, body_h, tc.canvas_bg)
+
+        local lnum_buf: [16]u8
+        local row: u32 = 0
+        while row <= st.visible_lines do
+            local ln: u32 = st.scroll_line + row
+            if ln >= st.line_count then break end
+            local ry: i32 = body_y + st.pad_y_px + ((row as i32) * st.cell_h_px)
+            if ry >= body_y + body_h then break end
+
+            if ln == st.cursor_line then
+                blit.fill_rect(surf_dst, gw + sep_w, ry, st.native_w - gw - sep_w, st.cell_h_px, tc.cur_line_bg)
+            end
+
+            // Right-aligned monospace line number in gutter
+            if (res.fonts as u64) ~= 0 then
+                local nlen: u32 = append_u32(&lnum_buf[0], 0, 15, ln + 1)
+                local dp_g: font.DrawParams
+                dp_g.face = font.FACE_MONO_REGULAR as u32
+                dp_g.ppem_q6 = st.mono_ppem_q6
+                dp_g.x_q6 = 0
+                dp_g.base_y = ry + st.cell_ascent_px
+                if ln == st.cursor_line then dp_g.fg_argb = tc.gutter_act else dp_g.fg_argb = tc.gutter_fg end
+                dp_g.flags = (font.FLAG_LCD_RGB as u32) | (font.FLAG_MONO_GRID as u32)
+                dp_g.cell_w = st.cell_w_px
+                dp_g._pad = 0
+                local num_w: i32 = (nlen as i32) * st.cell_w_px
+                local gx: i32 = gw - _gfx_scale_q16(8, sc) - num_w
+                if gx < 2 then gx = 2 end
+                dp_g.x_q6 = gx << 6
+                _gfx_draw_text(res.fonts, surf_dst, &dp_g, &lnum_buf[0], nlen as u64)
+            end
+
+            // Syntax-colored line text
+            blit.blit_set_clip(surf_dst, gw + sep_w, body_y, st.native_w, body_y + body_h)
+            paint_code_line(st, surf_dst, res, tc, ln, ry)
+
+            // Crisp Aqua-accent caret bar on cursor line
+            if ln == st.cursor_line then
+                local cx: i32 = gw + st.pad_x_px + ((st.cursor_col as i32) * st.cell_w_px)
+                local caret_w: i32 = _gfx_scale_min1(2, sc)
+                local caret_col: u32 = 0xFF9A9A9A
+                if st.focused ~= 0 then
+                    caret_col = _gfx_accent_shade(st.accent, color.SHADE_500 as u32)
+                end
+                blit.fill_rect(surf_dst, cx, ry + 1, caret_w, st.cell_h_px - 2, caret_col)
+            end
+
+            blit.blit_set_clip(surf_dst, 0, body_y, st.native_w, body_y + body_h)
+            row += 1
+        end
+
+        blit.blit_set_clip(surf_dst, 0, 0, st.native_w, st.native_h)
+    end
+
+    function paint_status(st: *const State, surf_dst: *blit.BlitSurface, res: *const RenderResources, tc: *const ThemeColors)
+        local sc: u32 = st.scale_q16
+        local sh: i32 = st.status_h_px
+        local sy: i32 = st.native_h - sh
+        if sy < st.header_h_px then return end
+
+        blit.fill_rect(surf_dst, 0, sy, st.native_w, sh, tc.status_bg)
+        local sep_h: i32 = _gfx_scale_min1(1, sc)
+        blit.fill_rect(surf_dst, 0, sy, st.native_w, sep_h, tc.status_sep)
+
+        // Left: "Ln X, Col Y" (+ " • Modified")
+        local left_buf: [64]u8
+        local p: u32 = 0
+        p = append_str(&left_buf[0], p, 63, "Ln ", 3)
+        p = append_u32(&left_buf[0], p, 63, st.cursor_line + 1)
+        p = append_str(&left_buf[0], p, 63, ", Col ", 6)
+        p = append_u32(&left_buf[0], p, 63, st.cursor_col + 1)
+        if st.modified ~= 0 then
+            p = append_str(&left_buf[0], p, 63, "  (Modified)", 12)
+        end
+
+        local pad: i32 = _gfx_scale_q16(10, sc)
+        local ppem: u32 = ((11 * sc) + 512) >> 10
+        local ls_l: LabelSpec
+        ls_l.face = font.FACE_SANS_REGULAR as u32
+        ls_l.ppem_q6 = ppem
+        ls_l.x = pad
+        ls_l.y = sy
+        ls_l.w = (st.native_w >> 1) - pad
+        ls_l.h = sh
+        ls_l.fg = tc.status_fg
+        ls_l.align = 0
+        draw_label(surf_dst, res, &ls_l, &left_buf[0], p as u64)
+
+        // Right: status message
+        if st.status_len > 0 then
+            local ls_r: LabelSpec
+            ls_r.face = font.FACE_SANS_REGULAR as u32
+            ls_r.ppem_q6 = ppem
+            ls_r.x = st.native_w >> 1
+            ls_r.y = sy
+            ls_r.w = (st.native_w >> 1) - pad
+            ls_r.h = sh
+            ls_r.fg = tc.status_fg
+            ls_r.align = 2
+            draw_label(surf_dst, res, &ls_r, &st.status_msg[0], st.status_len as u64)
+        end
+    end
+
+    export function needs_full_repaint(st: *const State): u32
+        return st.dirty_full
+    end
+
+    // Paints dirty regions into surf_dst and populates out_damage[0..15].
+    // Returns: -1 if clean, 0 for full damage, or 1..3 inline DamageRects.
+    export function render_frame(st: *State, surf_dst: *blit.BlitSurface, res: *const RenderResources, out_damage: *proto.DamageRect): i32
+        local tc: ThemeColors
+        resolve_theme(st, &tc)
+
+        if st.dirty_full ~= 0 then
+            paint_header(st, surf_dst, res, &tc)
+            paint_body(st, surf_dst, res, &tc)
+            paint_status(st, surf_dst, res, &tc)
+            st.dirty_full = 0
+            st.dirty_header = 0
+            st.dirty_body = 0
+            st.dirty_status = 0
+            return 0
+        end
+
+        local dmg_cnt: i32 = 0
+        if st.dirty_header ~= 0 then
+            paint_header(st, surf_dst, res, &tc)
+            st.dirty_header = 0
+            out_damage[dmg_cnt].x = 0
+            out_damage[dmg_cnt].y = 0
+            out_damage[dmg_cnt].width = st.native_w as u32
+            out_damage[dmg_cnt].height = st.header_h_px as u32
+            dmg_cnt += 1
+        end
+        if st.dirty_body ~= 0 then
+            paint_body(st, surf_dst, res, &tc)
+            st.dirty_body = 0
+            local bh: i32 = st.native_h - st.header_h_px - st.status_h_px
+            if bh > 0 then
+                out_damage[dmg_cnt].x = 0
+                out_damage[dmg_cnt].y = st.header_h_px as u32
+                out_damage[dmg_cnt].width = st.native_w as u32
+                out_damage[dmg_cnt].height = bh as u32
+                dmg_cnt += 1
+            end
+        end
+        if st.dirty_status ~= 0 then
+            paint_status(st, surf_dst, res, &tc)
+            st.dirty_status = 0
+            local sy: i32 = st.native_h - st.status_h_px
+            if sy >= st.header_h_px then
+                out_damage[dmg_cnt].x = 0
+                out_damage[dmg_cnt].y = sy as u32
+                out_damage[dmg_cnt].width = st.native_w as u32
+                out_damage[dmg_cnt].height = st.status_h_px as u32
+                dmg_cnt += 1
+            end
+        end
+
+        if dmg_cnt == 0 then return -1 end
+        return dmg_cnt
+    end
+
+end
