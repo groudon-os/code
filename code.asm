@@ -191,11 +191,12 @@ STR_COPY_LIM_LEN   = 30
 region rodata, alloc, align=8
     str_init_title:   byte "startup.lua - Code", 0
     str_app_id:       byte "groudon.code", 0
-    str_root_lbl:     byte "/", 0
-    str_apps_dir:     byte "apps", 0
-    str_apps_lbl:     byte "/apps", 0
-    str_settings_dir: byte "settings", 0
-    str_settings_lbl: byte "/settings", 0
+    str_home_dir:     byte "Home", 0
+    str_home_lbl:     byte "/Home", 0
+    str_settings_dir: byte "Settings", 0
+    str_settings_lbl: byte "/Settings", 0
+    str_apps_dir:     byte "Applications", 0
+    str_apps_lbl:     byte "/Applications", 0
     str_loaded:       byte "Loaded file"
     assert $ - str_loaded == STR_LOADED_LEN
     byte 0
@@ -474,7 +475,7 @@ region text, exec, align=16
             ret
         end
 
-    // populate_file_tree() — populates sidebar with /, /settings, and /apps from Slot 8 Storage Protocol v1 (or demo tree if diskless)
+    // populate_file_tree() — populates sidebar with /Home, /Settings, and /Applications from Slot 8 Storage Protocol v1 (or demo tree if diskless)
     align 4
     populate_file_tree:
         do
@@ -494,21 +495,36 @@ region text, exec, align=16
                 addr @a0, code_state
                 invoke core.tree_clear
 
-                // 1. Root `/`
-                addr @a0, code_state
-                movi @a1, (1 << 8) | 0
-                addr @a2, str_root_lbl
-                a3 = 1
-                addr @a4, str_root_lbl
-                a5 = 0
-                invoke core.tree_add_item
-
-                a0 = 0
-                a1 = 0
+                // 1. `/Home`
+                movi @a0, HANDLE_STORAGE_DIR
+                addr @a1, rstate
+                a1 += RuntimeState.fs_port_h
                 a2 = 0
-                invoke scan_dir_to_tree
+                addr @a3, str_home_dir
+                a4 = 4
+                addr_stack @a5, frame.info
+                invoke storage.open_path
+                if r0 == err.OK then
+                    addr_stack @t0, frame.info
+                    t1 = mem16[t0 + sproto.ObjectInfo.kind]
+                    if t1 == sproto.OBJECT_KIND_DIRECTORY then
+                        sub_id = mem64[t0 + sproto.ObjectInfo.object_id]
+                        addr @a0, code_state
+                        movi @a1, (1 << 8) | 0
+                        addr @a2, str_home_lbl
+                        a3 = 5
+                        addr @a4, str_home_dir
+                        a5 = 4
+                        invoke core.tree_add_item
 
-                // 2. `/settings`
+                        a0 := sub_id
+                        addr @a1, str_home_dir
+                        a2 = 4
+                        invoke scan_dir_to_tree
+                    end
+                end
+
+                // 2. `/Settings`
                 movi @a0, HANDLE_STORAGE_DIR
                 addr @a1, rstate
                 a1 += RuntimeState.fs_port_h
@@ -537,13 +553,13 @@ region text, exec, align=16
                     end
                 end
 
-                // 3. `/apps`
+                // 3. `/Applications`
                 movi @a0, HANDLE_STORAGE_DIR
                 addr @a1, rstate
                 a1 += RuntimeState.fs_port_h
                 a2 = 0
                 addr @a3, str_apps_dir
-                a4 = 4
+                a4 = 12
                 addr_stack @a5, frame.info
                 invoke storage.open_path
                 if r0 == err.OK then
@@ -554,14 +570,14 @@ region text, exec, align=16
                         addr @a0, code_state
                         movi @a1, (1 << 8) | 0
                         addr @a2, str_apps_lbl
-                        a3 = 5
+                        a3 = 13
                         addr @a4, str_apps_dir
-                        a5 = 4
+                        a5 = 12
                         invoke core.tree_add_item
 
                         a0 := sub_id
                         addr @a1, str_apps_dir
-                        a2 = 4
+                        a2 = 12
                         invoke scan_dir_to_tree
                     end
                 end

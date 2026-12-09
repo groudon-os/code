@@ -5907,7 +5907,7 @@ region text
             draw_label(surf_dst, res, &ls_in, "Type path or filter GFS files...", 32)
         else
             ls_in.fg = tc.tab_fg_dim
-            draw_label(surf_dst, res, &ls_in, "/settings/file.toml", 19)
+            draw_label(surf_dst, res, &ls_in, "/Settings/file.toml", 19)
         end
 
         // Caret inside path bar
