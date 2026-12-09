@@ -12,11 +12,14 @@ import "l0/ipc_types.asm" as ipc
 import "l0/dev_types.asm" as devt
 import "l0/syscalls.asm" as sc
 import "l0/errors.asm" as err
+import "std/mem.asm" as mem
+import "std/unicode.asm" as unicode
 import "std/gfx/blit.asm" as blit
 import "std/compress/deflate.asm" as deflate
 import "std/enc/codec.asm" as codec
 import "std/gfx/png.asm" as png
 import "user/lib/system_calls.asm" as usys
+import "user/lib/storage.asm" as storage
 import "user/lib/gfx/math.asm" as math
 import "user/lib/gfx/color.asm" as color
 import "user/lib/gfx/surface.asm" as surface
@@ -25,11 +28,8 @@ import "user/lib/gfx/font.asm" as font
 import "user/lib/gfx/vector.asm" as vector
 import "user/lib/rayquaza/protocol.asm" as proto
 import "user/lib/rayquaza/client.asm" as window
+import "user/lib/rayquaza/runtime.asm" as rt
 import "user/apps/code/code_core.asm" as core
-
-if_arch x86
-    bits 64
-end
 
 export _start
 
@@ -37,26 +37,10 @@ export _start
 // Machine-Checked Dual-Arch Contracts (`sysv_x64` + `aapcs64`)
 // ============================================================================
 
-contract free_vmo
-    inputs    abi.arg0, abi.arg1, abi.arg2
-    outputs   none
-    clobbers  abi.volatile_gp, flags
-    stack_max 256
-    stack_net 0
-end
-
-contract map_asset_vmo
-    inputs    abi.arg0, abi.arg1, abi.arg2
-    outputs   abi.ret0, abi.ret1
-    clobbers  abi.volatile_gp, flags
-    stack_max 256
-    stack_net 0
-end
-
 contract init_assets
     inputs    none
     outputs   none
-    clobbers  abi.volatile_gp, flags
+    clobbers  abi.volatile_gp, abi.syscall_clobbers, flags
     stack_max 1024
     stack_net 0
 end
@@ -64,7 +48,7 @@ end
 contract init_storage
     inputs    none
     outputs   none
-    clobbers  abi.volatile_gp, flags
+    clobbers  abi.volatile_gp, abi.syscall_clobbers, flags
     stack_max 256
     stack_net 0
 end
@@ -72,7 +56,7 @@ end
 contract scan_dir_to_tree
     inputs    abi.arg0, abi.arg1, abi.arg2
     outputs   none
-    clobbers  abi.volatile_gp, flags
+    clobbers  abi.volatile_gp, abi.syscall_clobbers, flags
     stack_max 512
     stack_net 0
 end
@@ -80,23 +64,15 @@ end
 contract populate_file_tree
     inputs    none
     outputs   none
-    clobbers  abi.volatile_gp, flags
+    clobbers  abi.volatile_gp, abi.syscall_clobbers, flags
     stack_max 1024
-    stack_net 0
-end
-
-contract resolve_parent_dir
-    inputs    abi.arg0, abi.arg1, abi.arg2
-    outputs   abi.ret0, abi.ret1
-    clobbers  abi.volatile_gp, flags
-    stack_max 256
     stack_net 0
 end
 
 contract gfs_load_path
     inputs    abi.arg0, abi.arg1, abi.arg2
     outputs   abi.ret0
-    clobbers  abi.volatile_gp, flags
+    clobbers  abi.volatile_gp, abi.syscall_clobbers, flags
     stack_max 1024
     stack_net 0
 end
@@ -104,7 +80,7 @@ end
 contract gfs_load_active
     inputs    none
     outputs   abi.ret0
-    clobbers  abi.volatile_gp, flags
+    clobbers  abi.volatile_gp, abi.syscall_clobbers, flags
     stack_max 1280
     stack_net 0
 end
@@ -112,23 +88,15 @@ end
 contract gfs_save_file
     inputs    none
     outputs   abi.ret0
-    clobbers  abi.volatile_gp, flags
+    clobbers  abi.volatile_gp, abi.syscall_clobbers, flags
     stack_max 1536
-    stack_net 0
-end
-
-contract ensure_pool_size
-    inputs    abi.arg0, abi.arg1
-    outputs   abi.ret0
-    clobbers  abi.volatile_gp, flags
-    stack_max 768
     stack_net 0
 end
 
 contract flush_frame
     inputs    none
     outputs   none
-    clobbers  abi.volatile_gp, flags
+    clobbers  abi.volatile_gp, abi.syscall_clobbers, flags
     stack_max 6144
     stack_net 0
 end
@@ -136,7 +104,7 @@ end
 contract do_reload
     inputs    none
     outputs   none
-    clobbers  abi.volatile_gp, flags
+    clobbers  abi.volatile_gp, abi.syscall_clobbers, flags
     stack_max 1536
     stack_net 0
 end
@@ -144,7 +112,7 @@ end
 contract sync_cursor
     inputs    none
     outputs   none
-    clobbers  abi.volatile_gp, flags
+    clobbers  abi.volatile_gp, abi.syscall_clobbers, flags
     stack_max 512
     stack_net 0
 end
@@ -152,7 +120,7 @@ end
 contract open_tree_file
     inputs    abi.arg0
     outputs   none
-    clobbers  abi.volatile_gp, flags
+    clobbers  abi.volatile_gp, abi.syscall_clobbers, flags
     stack_max 1536
     stack_net 0
 end
@@ -160,7 +128,7 @@ end
 contract open_path_file
     inputs    none
     outputs   none
-    clobbers  abi.volatile_gp, flags
+    clobbers  abi.volatile_gp, abi.syscall_clobbers, flags
     stack_max 1536
     stack_net 0
 end
@@ -168,7 +136,7 @@ end
 contract dispatch_outcome
     inputs    abi.arg0, abi.arg1, abi.arg2
     outputs   none
-    clobbers  abi.volatile_gp, flags
+    clobbers  abi.volatile_gp, abi.syscall_clobbers, flags
     stack_max 7168
     stack_net 0
 end
@@ -176,7 +144,7 @@ end
 contract handle_window_event
     inputs    abi.arg0, abi.arg1
     outputs   none
-    clobbers  abi.volatile_gp, flags
+    clobbers  abi.volatile_gp, abi.syscall_clobbers, flags
     stack_max 8192
     stack_net 0
 end
@@ -189,35 +157,22 @@ HANDLE_STORAGE_DIR = (1 << 16) | 7
 KEY_WINDOW         = 1
 FONT_CACHE_BYTES   = 262144                 // >= font.MIN_CACHE_BYTES (192,512 B)
 VEC_SCRATCH_BYTES  = 2097152                // 2 MiB GVEC v1 Retina live preview & icon rasterizer scratch
-GVP2_MAGIC_LE      = 0x32505647             // "GVP2"
 GFS_CHUNK_BYTES    = devt.GFS_BLOCK_SIZE    // 4096 B per WRITE_EXTENT op
 
 struct RuntimeState, layout=c
-    port_h:        u64                      // +0x00  main window event Port
-    fs_port_h:     u64                      // +0x08  private 4-slot Port for synchronous GFS CoW commits
-    vmo_h:         u64                      // +0x10
-    vmo_va:        u64                      // +0x18
-    vmo_bytes:     u64                      // +0x20
-    slot_stride:   u64                      // +0x28
-    old_vmo_h:     u64                      // +0x30
-    old_vmo_va:    u64                      // +0x38
-    old_vmo_bytes: u64                      // +0x40
-    fonts_va:      u64                      // +0x48
-    fonts_map_len: u64                      // +0x50
-    icons_va:      u64                      // +0x58
-    icons_map_len: u64                      // +0x60
-    native_w:      u32                      // +0x68
-    native_h:      u32                      // +0x6C
-    config_serial: u32                      // +0x70
-    pool_gen:      u32                      // +0x74
-    frame_seq:     u32                      // +0x78
-    cur_slot:      u32                      // +0x7C
-    has_fonts:     u32                      // +0x80
-    has_storage:   u32                      // +0x84
-    should_exit:   u32                      // +0x88
-    last_cursor:   u32                      // +0x8C
+    pool:          rt.SurfacePool           // +0x00 (88 B: backing VmObj, old pool, native_w/h, cursor)
+    port_h:        u64                      // +0x58  main window event Port
+    fs_port_h:     u64                      // +0x60  private 4-slot Port for synchronous GFS CoW commits
+    fonts_va:      u64                      // +0x68
+    fonts_map_len: u64                      // +0x70
+    icons_va:      u64                      // +0x78
+    icons_map_len: u64                      // +0x80
+    config_serial: u32                      // +0x88
+    has_fonts:     u32                      // +0x8C
+    has_storage:   u32                      // +0x90
+    should_exit:   u32                      // +0x94
 end
-assert RuntimeState.SIZE == 0x90
+assert RuntimeState.SIZE == 0x98
 assert RuntimeState.ALIGN == 8
 
 // ============================================================================
@@ -270,6 +225,7 @@ region rodata, alloc, align=8
     assert $ - str_copy_limit == STR_COPY_LIM_LEN
     byte 0
 
+    emit unicode.rodata
     emit deflate.rodata
     emit codec.rodata
     emit png.rodata
@@ -280,7 +236,7 @@ region rodata, alloc, align=8
 end
 
 region bss, write, nobits, align=16
-    rt:              reserve u8[RuntimeState.SIZE]
+    rstate:          reserve u8[RuntimeState.SIZE]
     render_res:      reserve u8[core.RenderResources.SIZE]
     code_state:      reserve u8[core.State.SIZE]
     all_texts:       reserve u8[core.MAX_TABS * core.TEXT_CAP]
@@ -298,7 +254,6 @@ region bss, write, nobits, align=16
     path_scratch:    reserve u8[64]
     fs_stat_buf:     reserve u8[devt.FileStat.SIZE]
     fs_txop_buf:     reserve u8[devt.FsTxOp.SIZE]
-    fs_ev_buf:       reserve u8[ipc.PortEvent.SIZE]
 end
 
 // ============================================================================
@@ -307,156 +262,7 @@ end
 
 region text, exec, align=16
 
-    // free_vmo(vmo_h, va, bytes)
-    align 4
-    free_vmo:
-        do
-            let vh @ abi.s0, va @ abi.s1, bytes @ abi.s2
-            let a0 @ abi.arg0, a1 @ abi.arg1, a2 @ abi.arg2, a3 @ abi.arg3, a4 @ abi.arg4, a5 @ abi.arg5
-            frame save abi.lr, abi.s0, abi.s1, abi.s2, align 16
-                vh := a0
-                va := a1
-                bytes := a2
-                if va ~= 0 then
-                    if bytes ~= 0 then
-                        a0 = sc.SYS_VM_UNMAP
-                        movi @a1, proto.HANDLE_SELF_SPACE
-                        a2 := va
-                        a3 := bytes
-                        a4 = 0
-                        a5 = 0
-                        invoke usys.u_syscall5
-                    end
-                end
-                if vh ~= 0 then
-                    a0 = sc.SYS_HANDLE_CLOSE
-                    a1 := vh
-                    a2 = 0
-                    a3 = 0
-                    a4 = 0
-                    a5 = 0
-                    invoke usys.u_syscall5
-                end
-            end
-            ret
-        end
-
-    // map_asset_vmo(handle, expected_magic, size_field_off) -> (ret0=payload_ptr, ret1=payload_len)
-    align 4
-    map_asset_vmo:
-        do
-            let hnd @ abi.s0, magic @ abi.s1, sz_off @ abi.s2, va0 @ abi.s3, hdr_off @ abi.s4, pay_len @ abi.s5
-            let a0 @ abi.arg0, a1 @ abi.arg1, a2 @ abi.arg2, a3 @ abi.arg3, a4 @ abi.arg4, a5 @ abi.arg5
-            let r0 @ abi.ret0, r1 @ abi.ret1, t0 @ abi.t0, t1 @ abi.t1
-
-            frame save abi.lr, abi.s0, abi.s1, abi.s2, abi.s3, abi.s4, abi.s5, align 16
-                hnd := a0
-                magic:32 := a1:32
-                sz_off := a2
-                va0 = 0
-                hdr_off = 0
-                pay_len = 0
-
-                a0 = sc.SYS_HANDLE_INSPECT
-                a1 := hnd
-                a2 = 0
-                a3 = 0
-                a4 = 0
-                a5 = 0
-                invoke usys.u_syscall5
-                if r1 ~= err.OK then
-                    goto .fail
-                end
-                r0 &= 0xFFFF
-                if r0 ~= typ.OBJ_VMOBJ then
-                    goto .fail
-                end
-
-                movi @a0, proto.HANDLE_SELF_SPACE
-                a1 = 0
-                a2 := hnd
-                a3 = 0
-                movi @a4, typ.PAGE_SIZE
-                a5 = mm.VM_PROT_READ
-                invoke usys.u_sys_vm_map
-                if r1 ~= err.OK then
-                    goto .fail
-                end
-                va0 := r0
-
-                t0:32 = mem32[va0]
-                if t0:32 == magic:32 then
-                    hdr_off = 0
-                else
-                    t0:32 = mem32[va0 + 8]
-                    if t0:32 == magic:32 then
-                        hdr_off = 8
-                    else
-                        goto .unmap_fail
-                    end
-                end
-
-                t0 := va0
-                t0 += hdr_off
-                t0 += sz_off
-                pay_len:32 = mem32[t0]
-                if pay_len <u 32 then
-                    goto .unmap_fail
-                end
-                movi @t1, 67108864
-                if pay_len >u t1 then
-                    goto .unmap_fail
-                end
-
-                a0 = sc.SYS_VM_UNMAP
-                movi @a1, proto.HANDLE_SELF_SPACE
-                a2 := va0
-                movi @a3, typ.PAGE_SIZE
-                a4 = 0
-                a5 = 0
-                invoke usys.u_syscall5
-                va0 = 0
-
-                t0 := hdr_off
-                t0 += pay_len
-                t0 += 4095
-                movi @t1, typ.PAGE_MASK
-                t0 &= t1
-
-                movi @a0, proto.HANDLE_SELF_SPACE
-                a1 = 0
-                a2 := hnd
-                a3 = 0
-                a4 := t0
-                a5 = mm.VM_PROT_READ
-                invoke usys.u_sys_vm_map
-                if r1 ~= err.OK then
-                    goto .fail
-                end
-
-                r0 += hdr_off
-                r1 := pay_len
-                goto .done
-
-            .unmap_fail:
-                if va0 ~= 0 then
-                    a0 = sc.SYS_VM_UNMAP
-                    movi @a1, proto.HANDLE_SELF_SPACE
-                    a2 := va0
-                    movi @a3, typ.PAGE_SIZE
-                    a4 = 0
-                    a5 = 0
-                    invoke usys.u_syscall5
-                end
-            .fail:
-                r0 = 0
-                r1 = 0
-            .done:
-            end
-            ret
-        end
-
-    // init_assets() — maps optional Slot 4 (fonts.gfnt) and Slot 5 (icons.gvp)
+    // init_assets() — maps optional Slot 4 (fonts.gfnt) and Slot 5 (icons.gvp) via rt.map_ro_asset_vmo
     align 4
     init_assets:
         do
@@ -475,11 +281,12 @@ region text, exec, align=16
                 mem64[t0 + core.RenderResources.scratch_len] = t1
 
                 movi @a0, proto.HANDLE_FONTS
-                movi @a1, font.GFNT_MAGIC_LE
-                a2 = 8
-                invoke map_asset_vmo
+                movi @a1, rt.MAGIC_GFNT
+                a2 = 32
+                a3 = 1
+                invoke rt.map_ro_asset_vmo
                 if r0 ~= 0 then
-                    addr @t0, rt
+                    addr @t0, rstate
                     mem64[t0 + RuntimeState.fonts_va] = r0
                     mem64[t0 + RuntimeState.fonts_map_len] = r1
                     a2 := r1
@@ -489,7 +296,7 @@ region text, exec, align=16
                     movi @a4, FONT_CACHE_BYTES
                     invoke font.init
                     if r0 == font.OK then
-                        addr @t0, rt
+                        addr @t0, rstate
                         t1 = 1
                         mem32[t0 + RuntimeState.has_fonts] = t1:32
                         addr @t0, render_res
@@ -499,11 +306,12 @@ region text, exec, align=16
                 end
 
                 movi @a0, proto.HANDLE_ICONS
-                movi @a1, GVP2_MAGIC_LE
-                a2 = 24
-                invoke map_asset_vmo
+                movi @a1, rt.MAGIC_GVP2
+                a2 = 32
+                a3 = 1
+                invoke rt.map_ro_asset_vmo
                 if r0 ~= 0 then
-                    addr @t0, rt
+                    addr @t0, rstate
                     mem64[t0 + RuntimeState.icons_va] = r0
                     mem64[t0 + RuntimeState.icons_map_len] = r1
                     addr @t0, render_res
@@ -514,7 +322,7 @@ region text, exec, align=16
             ret
         end
 
-    // init_storage() — probes optional Slot 7 (HANDLE_STORAGE_DIR) and creates private fs_port_h
+    // init_storage() — probes optional Slot 7 (HANDLE_STORAGE_DIR) and prepares fs_port_h via storage.ensure_port
     align 4
     init_storage:
         do
@@ -537,18 +345,13 @@ region text, exec, align=16
                     goto .done
                 end
 
-                a0 = sc.SYS_PORT_CREATE
-                movi @a1, proto.HANDLE_SELF_JOB
-                a2 = 4
-                a3 = 0
-                a4 = 0
-                a5 = 0
-                invoke usys.u_syscall5
-                if r1 ~= err.OK then
+                addr @a0, rstate
+                a0 += RuntimeState.fs_port_h
+                invoke storage.ensure_port
+                if r0 == 0 then
                     goto .done
                 end
-                addr @t0, rt
-                mem64[t0 + RuntimeState.fs_port_h] = r0
+                addr @t0, rstate
                 t1 = 1
                 mem32[t0 + RuntimeState.has_storage] = t1:32
             .done:
@@ -642,7 +445,7 @@ region text, exec, align=16
             let r0 @ abi.ret0, r1 @ abi.ret1, t0 @ abi.t0, t1 @ abi.t1
 
             frame save abi.lr, abi.s0, align 16
-                addr @t0, rt
+                addr @t0, rstate
                 t1:32 = mem32[t0 + RuntimeState.has_storage]
                 if t1:32 == 0 then
                     addr @a0, code_state
@@ -735,118 +538,6 @@ region text, exec, align=16
             ret
         end
 
-    // resolve_parent_dir(path_ptr, path_len, for_write) -> (ret0=dir_h or 0, ret1=base_off)
-    // Strips leading '/', iteratively walks ALL parent path components (closing intermediate handles),
-    // and returns (parent_dir_h, leaf_offset). Rejects empty leaf (returns 0, 0).
-    align 4
-    resolve_parent_dir:
-        do
-            let pp @ abi.s0, pl @ abi.s1, fw @ abi.s2, cur_dir @ abi.s3, pos @ abi.s4, scan @ abi.s5
-            let a0 @ abi.arg0, a1 @ abi.arg1, a2 @ abi.arg2, a3 @ abi.arg3, a4 @ abi.arg4, a5 @ abi.arg5
-            let r0 @ abi.ret0, r1 @ abi.ret1, t0 @ abi.t0, t1 @ abi.t1
-
-            frame save abi.lr, abi.s0, abi.s1, abi.s2, abi.s3, abi.s4, abi.s5, align 16
-                pp := a0
-                pl := a1
-                fw := a2
-                movi @cur_dir, HANDLE_STORAGE_DIR
-                pos = 0
-
-                // Strip leading '/' characters
-                while pos <u pl do
-                    t0 = mem8[pp + pos]
-                    if t0 ~= '/' then
-                        break
-                    end
-                    pos += 1
-                end
-
-            .walk_comp:
-                if pos >=u pl then
-                    goto .fail_close
-                end
-
-                // Find next '/' from pos..pl
-                scan := pos
-                while scan <u pl do
-                    t0 = mem8[pp + scan]
-                    if t0 == '/' then
-                        break
-                    end
-                    scan += 1
-                end
-
-                // No more '/' -> remaining slice [pos..pl) is the leaf filename!
-                if scan >=u pl then
-                    r0 := cur_dir
-                    r1 := pos
-                    goto .done
-                end
-
-                // Component is [pos..scan); open subdirectory from cur_dir
-                a0 = sc.SYS_DIR_OPEN
-                a1 := cur_dir
-                a2 := pp
-                a2 += pos
-                a3 := scan
-                a3 -= pos
-                if fw ~= 0 then
-                    movi @a4, typ.RIGHT_READ | typ.RIGHT_WRITE | typ.RIGHT_ENUMERATE | typ.RIGHT_INSPECT | typ.RIGHT_FLUSH
-                else
-                    movi @a4, typ.RIGHT_READ | typ.RIGHT_ENUMERATE | typ.RIGHT_INSPECT
-                end
-                a5 = 0
-                invoke usys.u_syscall5
-                if r1 ~= err.OK then
-                    goto .fail_close
-                end
-
-                // Close previous intermediate dir handle (never close HANDLE_STORAGE_DIR)
-                t0 := r0
-                movi @t1, HANDLE_STORAGE_DIR
-                if cur_dir ~= t1 then
-                    a0 = sc.SYS_HANDLE_CLOSE
-                    a1 := cur_dir
-                    a2 = 0
-                    a3 = 0
-                    a4 = 0
-                    a5 = 0
-                    cur_dir := t0
-                    invoke usys.u_syscall5
-                else
-                    cur_dir := t0
-                end
-
-                // Advance past '/' and any redundant consecutive '/'
-                pos := scan
-                pos += 1
-                while pos <u pl do
-                    t0 = mem8[pp + pos]
-                    if t0 ~= '/' then
-                        break
-                    end
-                    pos += 1
-                end
-                goto .walk_comp
-
-            .fail_close:
-                movi @t1, HANDLE_STORAGE_DIR
-                if cur_dir ~= t1 then
-                    a0 = sc.SYS_HANDLE_CLOSE
-                    a1 := cur_dir
-                    a2 = 0
-                    a3 = 0
-                    a4 = 0
-                    a5 = 0
-                    invoke usys.u_syscall5
-                end
-                r0 = 0
-                r1 = 0
-            .done:
-            end
-            ret
-        end
-
     // gfs_load_path(path_ptr, path_len, open_new_tab) -> ret0 = 0 fail, 1 loaded, 2 loaded read-only (>32 KiB)
     align 4
     gfs_load_path:
@@ -855,7 +546,7 @@ region text, exec, align=16
             let a0 @ abi.arg0, a1 @ abi.arg1, a2 @ abi.arg2, a3 @ abi.arg3, a4 @ abi.arg4, a5 @ abi.arg5
             let r0 @ abi.ret0, r1 @ abi.ret1, t0 @ abi.t0, t1 @ abi.t1
 
-            frame save abi.lr, abi.s0, abi.s1, abi.s2, abi.s3, abi.s4, abi.s5, locals(map_va: u64, map_len: u64, fsize: u64, loaded_ok: u64, boff: u64, is_trunc: u64), align 16
+            frame save abi.lr, abi.s0, abi.s1, abi.s2, abi.s3, abi.s4, abi.s5, locals(map_va: u64, map_len: u64, fsize: u64, loaded_ok: u64, leaf_p: u64, leaf_l: u64, own_dir: u64, is_trunc: u64), align 16
                 pp := a0
                 pl := a1
                 new_t := a2
@@ -867,10 +558,12 @@ region text, exec, align=16
                 mem64[stack + frame.map_len] = t0
                 mem64[stack + frame.fsize] = t0
                 mem64[stack + frame.loaded_ok] = t0
-                mem64[stack + frame.boff] = t0
+                mem64[stack + frame.leaf_p] = t0
+                mem64[stack + frame.leaf_l] = t0
+                mem64[stack + frame.own_dir] = t0
                 mem64[stack + frame.is_trunc] = t0
 
-                addr @t0, rt
+                addr @t0, rstate
                 t1:32 = mem32[t0 + RuntimeState.has_storage]
                 if t1:32 == 0 then
                     goto .cleanup
@@ -879,23 +572,23 @@ region text, exec, align=16
                     goto .cleanup
                 end
 
-                a0 := pp
-                a1 := pl
-                a2 = 0
-                invoke resolve_parent_dir
+                movi @a0, HANDLE_STORAGE_DIR
+                a1 := pp
+                a2 := pl
+                movi @a3, typ.RIGHT_READ | typ.RIGHT_ENUMERATE | typ.RIGHT_INSPECT
+                addr_stack @a4, frame.leaf_p
+                addr_stack @a5, frame.leaf_l
+                invoke storage.resolve_parent_dir
                 if r0 == 0 then
                     goto .cleanup
                 end
                 dir_h := r0
-                mem64[stack + frame.boff] = r1
+                mem64[stack + frame.own_dir] = r1
 
-                t0 = mem64[stack + frame.boff]
                 a0 = sc.SYS_FILE_OPEN
                 a1 := dir_h
-                a2 := pp
-                a2 += t0
-                a3 := pl
-                a3 -= t0
+                a2 = mem64[stack + frame.leaf_p]
+                a3 = mem64[stack + frame.leaf_l]
                 a4 = typ.RIGHT_READ | typ.RIGHT_INSPECT
                 a5 = 0
                 invoke usys.u_syscall5
@@ -1004,24 +697,10 @@ region text, exec, align=16
                 end
 
             .cleanup:
-                a2 = mem64[stack + frame.map_va]
-                if a2 ~= 0 then
-                    a0 = sc.SYS_VM_UNMAP
-                    movi @a1, proto.HANDLE_SELF_SPACE
-                    a3 = mem64[stack + frame.map_len]
-                    a4 = 0
-                    a5 = 0
-                    invoke usys.u_syscall5
-                end
-                if vmo_h ~= 0 then
-                    a0 = sc.SYS_HANDLE_CLOSE
-                    a1 := vmo_h
-                    a2 = 0
-                    a3 = 0
-                    a4 = 0
-                    a5 = 0
-                    invoke usys.u_syscall5
-                end
+                a0 := vmo_h
+                a1 = mem64[stack + frame.map_va]
+                a2 = mem64[stack + frame.map_len]
+                invoke rt.free_vmo
                 if fh ~= 0 then
                     a0 = sc.SYS_HANDLE_CLOSE
                     a1 := fh
@@ -1031,17 +710,15 @@ region text, exec, align=16
                     a5 = 0
                     invoke usys.u_syscall5
                 end
-                if dir_h ~= 0 then
-                    movi @t0, HANDLE_STORAGE_DIR
-                    if dir_h ~= t0 then
-                        a0 = sc.SYS_HANDLE_CLOSE
-                        a1 := dir_h
-                        a2 = 0
-                        a3 = 0
-                        a4 = 0
-                        a5 = 0
-                        invoke usys.u_syscall5
-                    end
+                t0 = mem64[stack + frame.own_dir]
+                if t0 ~= 0 then
+                    a0 = sc.SYS_HANDLE_CLOSE
+                    a1 := dir_h
+                    a2 = 0
+                    a3 = 0
+                    a4 = 0
+                    a5 = 0
+                    invoke usys.u_syscall5
                 end
                 r0 = mem64[stack + frame.loaded_ok]
             end
@@ -1075,13 +752,14 @@ region text, exec, align=16
             let a0 @ abi.arg0, a1 @ abi.arg1, a2 @ abi.arg2, a3 @ abi.arg3, a4 @ abi.arg4, a5 @ abi.arg5
             let r0 @ abi.ret0, r1 @ abi.ret1, t0 @ abi.t0, t1 @ abi.t1
 
-            frame save abi.lr, abi.s0, abi.s1, abi.s2, abi.s3, abi.s4, abi.s5, locals(bptr: u64, blen: u64, tptr: u64, save_err: u64, close_win: u64, plen32: u32, tlen32: u32), align 16
+            frame save abi.lr, abi.s0, abi.s1, abi.s2, abi.s3, abi.s4, abi.s5, locals(bptr: u64, blen: u64, tptr: u64, save_err: u64, close_win: u64, own_dir: u64, plen32: u32, tlen32: u32), align 16
                 dir_h = 0
                 tx_id = 0
                 ok = 0
                 t0 = 0
                 mem64[stack + frame.save_err] = t0
                 mem64[stack + frame.close_win] = t0
+                mem64[stack + frame.own_dir] = t0
 
                 // Guard files > 32 KiB (read-only) against silent truncation-on-save!
                 addr @a0, code_state
@@ -1096,7 +774,7 @@ region text, exec, align=16
                     goto .done
                 end
 
-                addr @t0, rt
+                addr @t0, rstate
                 t1:32 = mem32[t0 + RuntimeState.has_storage]
                 if t1:32 == 0 then
                     addr @a0, code_state
@@ -1111,21 +789,18 @@ region text, exec, align=16
                 addr @a0, code_state
                 addr_stack @a1, frame.plen32
                 invoke core.get_active_path
-                mem64[stack + frame.bptr] = r0
-                a0 := r0
-                a1:32 = mem32[stack + frame.plen32]
-                a2 = 1
-                invoke resolve_parent_dir
+                a1 := r0
+                movi @a0, HANDLE_STORAGE_DIR
+                a2:32 = mem32[stack + frame.plen32]
+                movi @a3, typ.RIGHT_READ | typ.RIGHT_WRITE | typ.RIGHT_ENUMERATE | typ.RIGHT_INSPECT | typ.RIGHT_FLUSH
+                addr_stack @a4, frame.bptr
+                addr_stack @a5, frame.blen
+                invoke storage.resolve_parent_dir
                 if r0 == 0 then
                     goto .fail
                 end
                 dir_h := r0
-                t0 = mem64[stack + frame.bptr]
-                t0 += r1
-                mem64[stack + frame.bptr] = t0
-                t1:32 = mem32[stack + frame.plen32]
-                t1 -= r1
-                mem64[stack + frame.blen] = t1
+                mem64[stack + frame.own_dir] = r1
 
                 addr @a0, code_state
                 addr_stack @a1, frame.tlen32
@@ -1148,13 +823,10 @@ region text, exec, align=16
                 tx_id := r0
 
                 // 2. Stage CREATE_FILE (ignore ERR_EXISTS when overwriting)
+                addr @a0, fs_txop_buf
+                a1 = devt.FsTxOp.SIZE
+                invoke mem.zero
                 addr @t0, fs_txop_buf
-                a0 = 0
-                t1 = 0
-                while a0 <u devt.FsTxOp.SIZE do
-                    mem64[t0 + a0] = t1
-                    a0 += 8
-                end
                 t1 = devt.FS_TX_OP_CREATE_FILE
                 mem32[t0 + devt.FsTxOp.opcode] = t1:32
                 a2 = mem64[stack + frame.bptr]
@@ -1187,13 +859,10 @@ region text, exec, align=16
                     chunk := t0
                 end
 
+                addr @a0, fs_txop_buf
+                a1 = devt.FsTxOp.SIZE
+                invoke mem.zero
                 addr @t0, fs_txop_buf
-                a0 = 0
-                t1 = 0
-                while a0 <u devt.FsTxOp.SIZE do
-                    mem64[t0 + a0] = t1
-                    a0 += 8
-                end
                 t1 = devt.FS_TX_OP_WRITE_EXTENT
                 mem32[t0 + devt.FsTxOp.opcode] = t1:32
                 a2 = mem64[stack + frame.bptr]
@@ -1223,41 +892,15 @@ region text, exec, align=16
                     goto .wr_chunk
                 end
 
-                // 4. Commit on private fs_port_h & wait for terminal completion event
-                a0 = sc.SYS_FS_TX_COMMIT
+                // 4. Commit on private fs_port_h & wait for terminal completion via shared storage.tx_commit_wait
+                addr @a0, rstate
+                a0 += RuntimeState.fs_port_h
                 a1 := dir_h
                 a2 := tx_id
-                addr @t0, rt
-                a3 = mem64[t0 + RuntimeState.fs_port_h]
-                a4 = 1
-                a5 = 0
-                invoke usys.u_syscall5
-                if r1 ~= err.OK then
-                    mem64[stack + frame.save_err] = r1
-                    goto .abort_tx
-                end
                 tx_id = 0
-
-                a0 = sc.SYS_PORT_WAIT
-                addr @t0, rt
-                a1 = mem64[t0 + RuntimeState.fs_port_h]
-                addr @a2, fs_ev_buf
-                a3 = 1
-                a4 = 0
-                a5 = 0
-                invoke usys.u_syscall5
-                if r1 ~= err.OK then
-                    mem64[stack + frame.save_err] = r1
-                    goto .fail
-                end
-
-                addr @t0, fs_ev_buf
-                t1:32 = mem32[t0 + ipc.PortEvent.status]
-                // Sign-extend i32 status to compare against negative err codes
-                t1 <<= 32
-                t1 >>>= 32
-                if t1 ~= err.OK then
-                    mem64[stack + frame.save_err] = t1
+                invoke storage.tx_commit_wait
+                if r0 ~= err.OK then
+                    mem64[stack + frame.save_err] = r0
                     goto .fail
                 end
 
@@ -1297,151 +940,17 @@ region text, exec, align=16
                     end
                 end
             .done:
-                if dir_h ~= 0 then
-                    movi @t0, HANDLE_STORAGE_DIR
-                    if dir_h ~= t0 then
-                        a0 = sc.SYS_HANDLE_CLOSE
-                        a1 := dir_h
-                        a2 = 0
-                        a3 = 0
-                        a4 = 0
-                        a5 = 0
-                        invoke usys.u_syscall5
-                    end
+                t0 = mem64[stack + frame.own_dir]
+                if t0 ~= 0 then
+                    a0 = sc.SYS_HANDLE_CLOSE
+                    a1 := dir_h
+                    a2 = 0
+                    a3 = 0
+                    a4 = 0
+                    a5 = 0
+                    invoke usys.u_syscall5
                 end
                 r0 = mem64[stack + frame.close_win]
-            end
-            ret
-        end
-
-    // ensure_pool_size(native_w, native_h) -> ret0 = 1 ok, 0 fail
-    align 4
-    ensure_pool_size:
-        do
-            let nw @ abi.s0, nh @ abi.s1, sstride @ abi.s2, total_b @ abi.s3, new_vmo @ abi.s4, new_va @ abi.s5
-            let a0 @ abi.arg0, a1 @ abi.arg1, a2 @ abi.arg2, a3 @ abi.arg3, a4 @ abi.arg4, a5 @ abi.arg5
-            let r0 @ abi.ret0, r1 @ abi.ret1, t0 @ abi.t0, t1 @ abi.t1
-
-            frame save abi.lr, abi.s0, abi.s1, abi.s2, abi.s3, abi.s4, abi.s5, locals(areq: u8[proto.AttachBuffersRequest.SIZE]), align 16
-                nw:32 := a0:32
-                nh:32 := a1:32
-                if nw == 0 then
-                    nw = 64
-                end
-                if nh == 0 then
-                    nh = 64
-                end
-
-                addr @t0, rt
-                t1 = mem64[t0 + RuntimeState.vmo_va]
-                if t1 ~= 0 then
-                    a0:32 = mem32[t0 + RuntimeState.native_w]
-                    a1:32 = mem32[t0 + RuntimeState.native_h]
-                    if a0:32 == nw:32 then
-                        if a1:32 == nh:32 then
-                            r0 = 1
-                            goto .done
-                        end
-                    end
-                end
-
-                sstride := nw
-                sstride <<= 2
-                sstride *= nh
-                sstride += 4095
-                movi @t0, typ.PAGE_MASK
-                sstride &= t0
-                total_b := sstride
-                total_b <<= 1
-
-                a0 = sc.SYS_VMOBJ_CREATE
-                movi @a1, proto.HANDLE_SELF_JOB
-                a2 := total_b
-                a3 = 0
-                a4 = 0
-                a5 = 0
-                invoke usys.u_syscall5
-                if r1 ~= err.OK then
-                    r0 = 0
-                    goto .done
-                end
-                new_vmo := r0
-
-                movi @a0, proto.HANDLE_SELF_SPACE
-                a1 = 0
-                a2 := new_vmo
-                a3 = 0
-                a4 := total_b
-                a5 = mm.VM_PROT_READ | mm.VM_PROT_WRITE
-                invoke usys.u_sys_vm_map
-                if r1 ~= err.OK then
-                    a0 := new_vmo
-                    a1 = 0
-                    a2 = 0
-                    invoke free_vmo
-                    r0 = 0
-                    goto .done
-                end
-                new_va := r0
-
-                addr @t0, rt
-                t1:32 = mem32[t0 + RuntimeState.pool_gen]
-                t1 += 1
-                mem32[t0 + RuntimeState.pool_gen] = t1:32
-
-                addr_stack @a2, frame.areq
-                a0 = 0
-                mem64[a2 + 0] = a0
-                mem64[a2 + 8] = a0
-                mem32[a2 + proto.AttachBuffersRequest.width] = nw:32
-                mem32[a2 + proto.AttachBuffersRequest.height] = nh:32
-                a0 := nw
-                a0 <<= 2
-                mem32[a2 + proto.AttachBuffersRequest.stride_bytes] = a0:32
-                a0 = 2
-                mem32[a2 + proto.AttachBuffersRequest.buffer_count] = a0:32
-                mem64[a2 + proto.AttachBuffersRequest.slot_stride] = sstride
-                a0 = proto.PIXEL_ARGB8888_PREMUL
-                mem32[a2 + proto.AttachBuffersRequest.pixel_format] = a0:32
-                mem32[a2 + proto.AttachBuffersRequest.pool_generation] = t1:32
-
-                movi @a0, proto.HANDLE_WINDOW
-                a1 := new_vmo
-                invoke window.attach_buffers
-                if r0 ~= err.OK then
-                    a0 := new_vmo
-                    a1 := new_va
-                    a2 := total_b
-                    invoke free_vmo
-                    r0 = 0
-                    goto .done
-                end
-
-                addr @t0, rt
-                a0 = mem64[t0 + RuntimeState.old_vmo_h]
-                a1 = mem64[t0 + RuntimeState.old_vmo_va]
-                a2 = mem64[t0 + RuntimeState.old_vmo_bytes]
-                if a0 ~= 0 then
-                    invoke free_vmo
-                    addr @t0, rt
-                end
-                t1 = mem64[t0 + RuntimeState.vmo_h]
-                mem64[t0 + RuntimeState.old_vmo_h] = t1
-                t1 = mem64[t0 + RuntimeState.vmo_va]
-                mem64[t0 + RuntimeState.old_vmo_va] = t1
-                t1 = mem64[t0 + RuntimeState.vmo_bytes]
-                mem64[t0 + RuntimeState.old_vmo_bytes] = t1
-
-                mem64[t0 + RuntimeState.vmo_h] = new_vmo
-                mem64[t0 + RuntimeState.vmo_va] = new_va
-                mem64[t0 + RuntimeState.vmo_bytes] = total_b
-                mem64[t0 + RuntimeState.slot_stride] = sstride
-                mem32[t0 + RuntimeState.native_w] = nw:32
-                mem32[t0 + RuntimeState.native_h] = nh:32
-                t1 = 0
-                mem32[t0 + RuntimeState.cur_slot] = t1:32
-                r0 = 1
-            .done:
             end
             ret
         end
@@ -1454,8 +963,8 @@ region text, exec, align=16
             let a0 @ abi.arg0, a1 @ abi.arg1, a2 @ abi.arg2, a3 @ abi.arg3, a4 @ abi.arg4, a5 @ abi.arg5
             let r0 @ abi.ret0, t0 @ abi.t0, t1 @ abi.t1
 
-            addr @t0, rt
-            t1 = mem64[t0 + RuntimeState.vmo_va]
+            addr @t0, rstate
+            t1 = mem64[t0 + RuntimeState.pool + rt.SurfacePool.vmo_va]
             if t1 == 0 then
                 ret
             end
@@ -1475,20 +984,20 @@ region text, exec, align=16
 
                 addr @a0, code_state
                 invoke core.needs_full_repaint
-                addr @t0, rt
-                slot_i:32 = mem32[t0 + RuntimeState.cur_slot]
+                addr @t0, rstate
+                slot_i:32 = mem32[t0 + RuntimeState.pool + rt.SurfacePool.cur_slot]
                 if r0 ~= 0 then
                     slot_i ^= 1
-                    mem32[t0 + RuntimeState.cur_slot] = slot_i:32
+                    mem32[t0 + RuntimeState.pool + rt.SurfacePool.cur_slot] = slot_i:32
                 end
 
-                a1 = mem64[t0 + RuntimeState.vmo_va]
+                a1 = mem64[t0 + RuntimeState.pool + rt.SurfacePool.vmo_va]
                 if slot_i ~= 0 then
-                    t1 = mem64[t0 + RuntimeState.slot_stride]
+                    t1 = mem64[t0 + RuntimeState.pool + rt.SurfacePool.slot_stride]
                     a1 += t1
                 end
-                a2:32 = mem32[t0 + RuntimeState.native_w]
-                a3:32 = mem32[t0 + RuntimeState.native_h]
+                a2:32 = mem32[t0 + RuntimeState.pool + rt.SurfacePool.native_w]
+                a3:32 = mem32[t0 + RuntimeState.pool + rt.SurfacePool.native_h]
                 a4 := a2
                 addr_stack @a0, frame.surf
                 invoke blit.surface_init
@@ -1498,17 +1007,16 @@ region text, exec, align=16
                 addr @a2, render_res
                 addr @a3, damage_rects
                 invoke core.render_frame
-                r0 <<= 32
-                r0 >>>= 32
+                r0 = sext32(r0)
                 if r0 <s 0 then
                     goto .done
                 end
                 dmg_cnt := r0
 
-                addr @t0, rt
-                a2:32 = mem32[t0 + RuntimeState.frame_seq]
+                addr @t0, rstate
+                a2:32 = mem32[t0 + RuntimeState.pool + rt.SurfacePool.frame_seq]
                 a2 += 1
-                mem32[t0 + RuntimeState.frame_seq] = a2:32
+                mem32[t0 + RuntimeState.pool + rt.SurfacePool.frame_seq] = a2:32
                 a3:32 = mem32[t0 + RuntimeState.config_serial]
                 movi @a0, proto.HANDLE_WINDOW
                 a1 := slot_i
@@ -1521,17 +1029,8 @@ region text, exec, align=16
                 end
                 invoke window.present_damage
 
-                addr @t0, rt
-                a0 = mem64[t0 + RuntimeState.old_vmo_h]
-                if a0 ~= 0 then
-                    a1 = mem64[t0 + RuntimeState.old_vmo_va]
-                    a2 = mem64[t0 + RuntimeState.old_vmo_bytes]
-                    t1 = 0
-                    mem64[t0 + RuntimeState.old_vmo_h] = t1
-                    mem64[t0 + RuntimeState.old_vmo_va] = t1
-                    mem64[t0 + RuntimeState.old_vmo_bytes] = t1
-                    invoke free_vmo
-                end
+                addr @a0, rstate
+                invoke rt.retire_old_pool
             .done:
             end
             ret
@@ -1545,7 +1044,7 @@ region text, exec, align=16
             let r0 @ abi.ret0, t0 @ abi.t0, t1 @ abi.t1
 
             frame save abi.lr, align 16
-                addr @t0, rt
+                addr @t0, rstate
                 t1:32 = mem32[t0 + RuntimeState.has_storage]
                 if t1:32 == 0 then
                     addr @a0, code_state
@@ -1572,23 +1071,19 @@ region text, exec, align=16
             ret
         end
 
-    // sync_cursor() — reports cursor shape changes to Porygon via window.set_cursor
+    // sync_cursor() — reports cursor shape changes to Porygon via shared rt.sync_cursor
     align 4
     sync_cursor:
         do
-            let a0 @ abi.arg0, a1 @ abi.arg1
-            let r0 @ abi.ret0, t0 @ abi.t0, t1 @ abi.t1
+            let a0 @ abi.arg0, a1 @ abi.arg1, a2 @ abi.arg2
+            let r0 @ abi.ret0
             frame save abi.lr, align 16
                 addr @a0, code_state
                 invoke core.desired_cursor
-                addr @t0, rt
-                t1:32 = mem32[t0 + RuntimeState.last_cursor]
-                if r0:32 ~= t1:32 then
-                    mem32[t0 + RuntimeState.last_cursor] = r0:32
-                    a1 := r0
-                    movi @a0, proto.HANDLE_WINDOW
-                    invoke window.set_cursor
-                end
+                a2 := r0
+                addr @a0, rstate
+                movi @a1, proto.HANDLE_WINDOW
+                invoke rt.sync_cursor
             end
             ret
         end
@@ -1602,7 +1097,7 @@ region text, exec, align=16
             let r0 @ abi.ret0, t0 @ abi.t0, t1 @ abi.t1
             frame save abi.lr, abi.s0, locals(plen: u32), align 16
                 tidx:32 := a0:32
-                addr @t0, rt
+                addr @t0, rstate
                 t1:32 = mem32[t0 + RuntimeState.has_storage]
                 if t1:32 == 0 then
                     addr @a0, code_state
@@ -1641,7 +1136,7 @@ region text, exec, align=16
             let a0 @ abi.arg0, a1 @ abi.arg1, a2 @ abi.arg2
             let r0 @ abi.ret0, t0 @ abi.t0, t1 @ abi.t1
             frame save abi.lr, locals(plen: u32), align 16
-                addr @t0, rt
+                addr @t0, rstate
                 t1:32 = mem32[t0 + RuntimeState.has_storage]
                 if t1:32 == 0 then
                     addr @a0, code_state
@@ -1689,7 +1184,7 @@ region text, exec, align=16
                 if act:32 == core.ACTION_CLOSE then
                     movi @a0, proto.HANDLE_WINDOW
                     invoke window.close
-                    addr @t0, rt
+                    addr @t0, rstate
                     t1 = 1
                     mem32[t0 + RuntimeState.should_exit] = t1:32
                 elseif act:32 == core.ACTION_TOGGLE_MAX then
@@ -1710,7 +1205,7 @@ region text, exec, align=16
                     if r0 ~= 0 then
                         movi @a0, proto.HANDLE_WINDOW
                         invoke window.close
-                        addr @t0, rt
+                        addr @t0, rstate
                         t1 = 1
                         mem32[t0 + RuntimeState.should_exit] = t1:32
                     else
@@ -1794,7 +1289,7 @@ region text, exec, align=16
     handle_window_event:
         do
             let bufp @ abi.s0, blen @ abi.s1, kind @ abi.s2
-            let a0 @ abi.arg0, a1 @ abi.arg1, a2 @ abi.arg2, a3 @ abi.arg3
+            let a0 @ abi.arg0, a1 @ abi.arg1, a2 @ abi.arg2, a3 @ abi.arg3, a4 @ abi.arg4, a5 @ abi.arg5
             let r0 @ abi.ret0, t0 @ abi.t0, t1 @ abi.t1
 
             if a1 <u proto.Header.SIZE then
@@ -1809,7 +1304,7 @@ region text, exec, align=16
                     if blen <u proto.ConfigureEvent.SIZE then
                         goto .done
                     end
-                    addr @t0, rt
+                    addr @t0, rstate
                     t1:32 = mem32[bufp + proto.Header.serial]
                     mem32[t0 + RuntimeState.config_serial] = t1:32
 
@@ -1823,12 +1318,20 @@ region text, exec, align=16
                     a2 = mem64[t0 + core.RenderResources.fonts]
                     invoke core.configure
 
-                    a0:32 = mem32[bufp + proto.ConfigureEvent.native_width]
-                    a1:32 = mem32[bufp + proto.ConfigureEvent.native_height]
-                    invoke ensure_pool_size
+                    addr @a0, rstate
+                    movi @a1, proto.HANDLE_WINDOW
+                    a2:32 = mem32[bufp + proto.ConfigureEvent.native_width]
+                    a3:32 = mem32[bufp + proto.ConfigureEvent.native_height]
+                    a4 = 64
+                    a5 = 64
+                    invoke rt.ensure_pool_size
                     if r0 ~= 0 then
                         invoke flush_frame
                     end
+
+                elseif kind == proto.EVENT_BUFFER_RELEASED then
+                    addr @a0, rstate
+                    invoke rt.retire_old_pool
 
                 elseif kind == proto.EVENT_FOCUS then
                     addr @a0, code_state
@@ -1924,7 +1427,7 @@ region text, exec, align=16
                     if r0 ~= 0 then
                         movi @a0, proto.HANDLE_WINDOW
                         invoke window.close
-                        addr @t0, rt
+                        addr @t0, rstate
                         t1 = 1
                         mem32[t0 + RuntimeState.should_exit] = t1:32
                     else
@@ -1963,7 +1466,7 @@ region text, exec, align=16
             elseif r0 == 0 then
                 addr @a0, code_state
                 invoke core.seed_default_document
-                addr @t0, rt
+                addr @t0, rstate
                 t1:32 = mem32[t0 + RuntimeState.has_storage]
                 if t1:32 ~= 0 then
                     addr @a0, code_state
@@ -1989,7 +1492,7 @@ region text, exec, align=16
             if r1 ~= err.OK then
                 goto .exit_now
             end
-            addr @t0, rt
+            addr @t0, rstate
             mem64[t0 + RuntimeState.port_h] = r0
 
             a1 := r0
@@ -2052,7 +1555,7 @@ region text, exec, align=16
 
             // 4. Single-Port Blocking Event Loop (0% Idle CPU)
         .wait_loop:
-            addr @t0, rt
+            addr @t0, rstate
             t1:32 = mem32[t0 + RuntimeState.should_exit]
             if t1:32 ~= 0 then
                 goto .exit_now
@@ -2085,7 +1588,7 @@ region text, exec, align=16
             a1 := r0
             addr @a0, ev_rx_buf
             invoke handle_window_event
-            addr @t0, rt
+            addr @t0, rstate
             t1:32 = mem32[t0 + RuntimeState.should_exit]
             if t1:32 ~= 0 then
                 goto .exit_now
@@ -2093,17 +1596,14 @@ region text, exec, align=16
             goto .drain_window
 
         .exit_now:
-            addr @t0, rt
-            a0 = mem64[t0 + RuntimeState.vmo_h]
-            a1 = mem64[t0 + RuntimeState.vmo_va]
-            a2 = mem64[t0 + RuntimeState.vmo_bytes]
-            invoke free_vmo
+            addr @t0, rstate
+            a0 = mem64[t0 + RuntimeState.pool + rt.SurfacePool.vmo_h]
+            a1 = mem64[t0 + RuntimeState.pool + rt.SurfacePool.vmo_va]
+            a2 = mem64[t0 + RuntimeState.pool + rt.SurfacePool.vmo_bytes]
+            invoke rt.free_vmo
 
-            addr @t0, rt
-            a0 = mem64[t0 + RuntimeState.old_vmo_h]
-            a1 = mem64[t0 + RuntimeState.old_vmo_va]
-            a2 = mem64[t0 + RuntimeState.old_vmo_bytes]
-            invoke free_vmo
+            addr @a0, rstate
+            invoke rt.retire_old_pool
 
             a0 = sc.SYS_PROC_EXIT
             a1 = 0
@@ -2124,6 +1624,9 @@ region text, exec, align=16
         end
 
     emit usys.text
+    emit mem.text
+    emit unicode.text
+    emit storage.text
     emit blit.text
     emit deflate.text
     emit codec.text
@@ -2135,5 +1638,6 @@ region text, exec, align=16
     emit font.text
     emit vector.text
     emit window.text
+    emit rt.text
     emit core.text
 end

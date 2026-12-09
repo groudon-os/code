@@ -2,6 +2,7 @@
 // Compiled by: .kyogre-pinned/hydro compile -t portable -I . user/apps/code/code_core.hydro -o user/apps/code/code_core.asm
 // Zero duplication: delegates all graphics, color ramps, typography, and GVEC v1 rasterization to std/gfx/blit.asm & user/lib/gfx/*.asm.
 
+import "std/unicode.asm" as unicode
 import "std/gfx/blit.asm" as blit
 import "user/lib/gfx/math.asm" as math
 import "user/lib/gfx/color.asm" as color
@@ -11,95 +12,6 @@ import "user/lib/gfx/font.asm" as font
 import "user/lib/gfx/vector.asm" as vec
 import "user/lib/rayquaza/protocol.asm" as proto
 import "src/l0_abi/dev_types.asm" as devt
-
-// Zero-overhead bridges to user/lib/gfx/*.asm
-extern "asm" function _gfx_scale_q16(val: i32, sc: u32): i32
-extern "asm" function _gfx_scale_min1(val: i32, sc: u32): i32
-extern "asm" function _gfx_div_u64(num: u64, den: u64): u64
-extern "asm" function _gfx_accent_shade(accent_id: u32, shade_idx: u32): u32
-extern "asm" function _gfx_draw_rounded(s: *blit.BlitSurface, spec: *surf.RoundedBoxSpec)
-extern "asm" function _gfx_draw_bordered(s: *blit.BlitSurface, spec: *surf.RoundedBoxSpec)
-extern "asm" function _gfx_draw_shadow(s: *blit.BlitSurface, spec: *effects.ShadowSpec)
-extern "asm" function _gfx_line_metrics(svc: *font.Service, face: u32, ppem_q6: u32, out_m: *font.LineMetrics): u64
-extern "asm" function _gfx_measure_text(svc: *font.Service, params: *font.DrawParams, ptr: *const u8, len: u64): i32
-extern "asm" function _gfx_draw_text(svc: *font.Service, s: *blit.BlitSurface, params: *font.DrawParams, ptr: *const u8, len: u64): i32
-extern "asm" function _gfx_pack_find(pack: *const u8, plen: u64, name: *const u8, nlen: u64, out_e: *vec.PackEntry): u64
-extern "asm" function _gfx_vec_render(s: *blit.BlitSurface, spec: *vec.RenderSpec): u64
-
-asm [=[
-contract _gfx_scale_q16
-    inputs    abi.arg0, abi.arg1
-    outputs   abi.ret0
-    clobbers  abi.volatile_gp, flags
-    stack_net 0
-end
-contract _gfx_scale_min1
-    inputs    abi.arg0, abi.arg1
-    outputs   abi.ret0
-    clobbers  abi.volatile_gp, flags
-    stack_net 0
-end
-contract _gfx_div_u64
-    inputs    abi.arg0, abi.arg1
-    outputs   abi.ret0
-    clobbers  abi.volatile_gp, flags
-    stack_net 0
-end
-contract _gfx_accent_shade
-    inputs    abi.arg0, abi.arg1
-    outputs   abi.ret0
-    clobbers  abi.volatile_gp, flags
-    stack_net 0
-end
-contract _gfx_draw_rounded
-    inputs    abi.arg0, abi.arg1
-    outputs   none
-    clobbers  abi.volatile_gp, flags
-    stack_net 0
-end
-contract _gfx_draw_bordered
-    inputs    abi.arg0, abi.arg1
-    outputs   none
-    clobbers  abi.volatile_gp, flags
-    stack_net 0
-end
-contract _gfx_draw_shadow
-    inputs    abi.arg0, abi.arg1
-    outputs   none
-    clobbers  abi.volatile_gp, flags
-    stack_net 0
-end
-contract _gfx_line_metrics
-    inputs    abi.arg0, abi.arg1, abi.arg2, abi.arg3
-    outputs   abi.ret0
-    clobbers  abi.volatile_gp, flags
-    stack_net 0
-end
-contract _gfx_measure_text
-    inputs    abi.arg0, abi.arg1, abi.arg2, abi.arg3
-    outputs   abi.ret0
-    clobbers  abi.volatile_gp, flags
-    stack_net 0
-end
-contract _gfx_draw_text
-    inputs    abi.arg0, abi.arg1, abi.arg2, abi.arg3, abi.arg4
-    outputs   abi.ret0
-    clobbers  abi.volatile_gp, flags
-    stack_net 0
-end
-contract _gfx_pack_find
-    inputs    abi.arg0, abi.arg1, abi.arg2, abi.arg3, abi.arg4
-    outputs   abi.ret0
-    clobbers  abi.volatile_gp, flags
-    stack_net 0
-end
-contract _gfx_vec_render
-    inputs    abi.arg0, abi.arg1
-    outputs   abi.ret0
-    clobbers  abi.volatile_gp, flags
-    stack_net 0
-end
-]=]
 
 // ============================================================================
 // Constants & Limits
@@ -543,84 +455,6 @@ end
 
 region text
 
-    asm [=[
-align 4
-_gfx_scale_q16:
-    do
-        tail_invoke math.scale_q16
-    end
-align 4
-_gfx_scale_min1:
-    do
-        tail_invoke math.scale_q16_min1
-    end
-align 4
-_gfx_div_u64:
-    do
-        tail_invoke math.divide_unsigned_64
-    end
-align 4
-_gfx_accent_shade:
-    do
-        tail_invoke color.accent_shade
-    end
-align 4
-_gfx_draw_rounded:
-    do
-        frame save abi.lr, align 16
-            invoke surf.draw_rounded_box
-        end
-        ret
-    end
-align 4
-_gfx_draw_bordered:
-    do
-        frame save abi.lr, align 16
-            invoke surf.draw_bordered_box
-        end
-        ret
-    end
-align 4
-_gfx_draw_shadow:
-    do
-        frame save abi.lr, align 16
-            invoke effects.draw_elevation_shadow
-        end
-        ret
-    end
-align 4
-_gfx_line_metrics:
-    do
-        tail_invoke font.line_metrics
-    end
-align 4
-_gfx_measure_text:
-    do
-        tail_invoke font.measure_text
-    end
-align 4
-_gfx_draw_text:
-    do
-        tail_invoke font.draw_text
-    end
-align 4
-_gfx_pack_find:
-    do
-        frame save abi.lr, align 16
-            invoke vec.pack_find
-        end
-        ret
-    end
-align 4
-_gfx_vec_render:
-    do
-        frame save abi.lr, align 16
-            invoke vec.render
-        end
-        ret
-    end
-]=]
-
     // ========================================================================
     // String, Language Detection & Geometry Helpers
     // ========================================================================
@@ -693,7 +527,7 @@ _gfx_vec_render:
             return pos
         end
         while v > 0 and cnt < 16 do
-            local q: u32 = _gfx_div_u64(v as u64, 10) as u32
+            local q: u32 = math.divide_unsigned_64(v as u64, 10) as u32
             local r: u32 = v - (q * 10)
             rev[cnt] = (('0' as u32) + r) as u8
             cnt += 1
@@ -753,7 +587,7 @@ _gfx_vec_render:
         if st.tabs[st.active_tab].lang ~= LANG_GVEC then return 0 end
         local rem: i32 = st.log_w - sidebar_cur_w_pt(st)
         if rem < 320 then return 0 end
-        local max_w: i32 = _gfx_div_u64((rem as u64) * 45, 100) as i32
+        local max_w: i32 = math.divide_unsigned_64((rem as u64) * 45, 100) as i32
         if max_w > PREVIEW_MAX_PT then max_w = PREVIEW_MAX_PT end
         if max_w < PREVIEW_MIN_PT then return 0 end
         local pw: i32 = st.preview_w_pt
@@ -843,7 +677,7 @@ _gfx_vec_render:
         while i + 7 < tab.text_len do
             // Match "canvas " at start of line (or after whitespace)
             local at_start: bool = (i == 0 or tab.text_buf[i - 1] == 10 or tab.text_buf[i - 1] == 13 or tab.text_buf[i - 1] == (' ' as u8) or tab.text_buf[i - 1] == 9)
-            if at_start and bytes_eq(((tab.text_buf as u64) + (i as u64)) as *const u8, 6, "canvas", 6) then
+            if at_start and bytes_eq(&tab.text_buf[i], 6, "canvas", 6) then
                 local j: u32 = i + 6
                 if j < tab.text_len and (tab.text_buf[j] == (' ' as u8) or tab.text_buf[j] == 9) then
                     while j < tab.text_len and (tab.text_buf[j] == (' ' as u8) or tab.text_buf[j] == 9) do j += 1 end
@@ -882,21 +716,21 @@ _gfx_vec_render:
         if pt < (MONO_PT_MIN as u32) then pt = MONO_PT_MIN as u32 end
         if pt > (MONO_PT_MAX as u32) then pt = MONO_PT_MAX as u32 end
         // 1 pt = 4/3 px at 96 DPI; 26.6 ppem_q6 = (pt * 4/3 * scale_q16) >> 10
-        local ppem_q6: u32 = _gfx_div_u64(((pt as u64) * 4 * (sc as u64)) + 1536, 3072) as u32
+        local ppem_q6: u32 = math.divide_unsigned_64(((pt as u64) * 4 * (sc as u64)) + 1536, 3072) as u32
         if ppem_q6 < 8 * 64 then ppem_q6 = 8 * 64 end
         st.mono_ppem_q6 = ppem_q6
 
         local base_px: i32 = ((ppem_q6 + 32) >> 6) as i32
-        local cw: i32 = _gfx_div_u64((base_px as u64) * 6 + 5, 10) as i32
+        local cw: i32 = math.divide_unsigned_64((base_px as u64) * 6 + 5, 10) as i32
         if cw < 5 then cw = 5 end
-        local ch: i32 = _gfx_div_u64((base_px as u64) * 145 + 50, 100) as i32
+        local ch: i32 = math.divide_unsigned_64((base_px as u64) * 145 + 50, 100) as i32
         if ch < 12 then ch = 12 end
         local asc: i32 = base_px
         if (fonts as u64) ~= 0 then
             local lm: font.LineMetrics
-            if _gfx_line_metrics(fonts, font.FACE_MONO_REGULAR as u32, ppem_q6, &lm) == 0 then
+            if font.line_metrics(fonts, font.FACE_MONO_REGULAR as u32, ppem_q6, &lm) == 0 then
                 if lm.mono_adv >= 4 then cw = lm.mono_adv end
-                if lm.line_h_px >= 8 then ch = lm.line_h_px + _gfx_scale_min1(2, sc) end
+                if lm.line_h_px >= 8 then ch = lm.line_h_px + math.scale_q16_min1(2, sc) end
                 if lm.ascent_px >= 4 then asc = lm.ascent_px end
             end
         end
@@ -986,25 +820,25 @@ _gfx_vec_render:
     end
 
     function recompute_visible_lines(st: *State)
-        local top_px: i32 = _gfx_scale_q16(editor_top_pt(st), st.scale_q16)
+        local top_px: i32 = math.scale_q16(editor_top_pt(st), st.scale_q16)
         local body_h: i32 = st.native_h - top_px - st.status_h_px - (st.pad_y_px * 2)
         if body_h < st.cell_h_px then body_h = st.cell_h_px end
-        local vis: u32 = _gfx_div_u64(body_h as u64, st.cell_h_px as u64) as u32
+        local vis: u32 = math.divide_unsigned_64(body_h as u64, st.cell_h_px as u64) as u32
         if vis < 1 then vis = 1 end
         st.visible_lines = vis
     end
 
     function visible_cols(st: *const State): u32
         local sc: u32 = st.scale_q16
-        local sx_px: i32 = _gfx_scale_q16(sidebar_cur_w_pt(st), sc)
-        local pw_px: i32 = _gfx_scale_q16(preview_cur_w_pt(st), sc)
+        local sx_px: i32 = math.scale_q16(sidebar_cur_w_pt(st), sc)
+        local pw_px: i32 = math.scale_q16(preview_cur_w_pt(st), sc)
         local ed_r: i32 = st.native_w - pw_px
         local text_ox: i32 = sx_px + st.gutter_w_px + st.pad_x_px
-        local avail_w: i32 = ed_r - text_ox - _gfx_scale_q16(12, sc)
+        local avail_w: i32 = ed_r - text_ox - math.scale_q16(12, sc)
         if avail_w < st.cell_w_px * 8 then avail_w = st.cell_w_px * 8 end
         local cw: i32 = st.cell_w_px
         if cw < 1 then cw = 8 end
-        local vcols: u32 = _gfx_div_u64(avail_w as u64, cw as u64) as u32
+        local vcols: u32 = math.divide_unsigned_64(avail_w as u64, cw as u64) as u32
         if vcols < 8 then vcols = 8 end
         return vcols
     end
@@ -1183,7 +1017,7 @@ _gfx_vec_render:
             i -= 1
             tab.text_buf[i + n] = tab.text_buf[i]
         end
-        copy_bytes(((tab.text_buf as u64) + (pos as u64)) as *u8, src, n)
+        copy_bytes(&tab.text_buf[pos], src, n)
         tab.text_len += n
     end
 
@@ -1232,7 +1066,7 @@ _gfx_vec_render:
             if chunk > UNDO_DATA_MAX then chunk = UNDO_DATA_MAX end
             m.len = chunk
             if meta_in.kind == UNDO_INSERT then m.pos = meta_in.pos + off else m.pos = meta_in.pos end
-            push_undo_chunk(tab, &m, ((data as u64) + (off as u64)) as *const u8)
+            push_undo_chunk(tab, &m, &data[off])
             off += chunk
         end
     end
@@ -1267,7 +1101,7 @@ _gfx_vec_render:
         m.len = dlen
         m.cursor_before = tab.cursor_pos
         m.group_id = grp
-        record_edit(tab, &m, ((tab.text_buf as u64) + (s as u64)) as *const u8)
+        record_edit(tab, &m, &tab.text_buf[s])
         raw_delete_at(tab, s, dlen)
         tab.cursor_pos = s
         tab.sel_anchor = s
@@ -1398,7 +1232,7 @@ _gfx_vec_render:
         end
         local nl: u32 = pl - base_off
         if nl > 31 then nl = 31 end
-        copy_bytes(&tab.name[0], ((path as u64) + (base_off as u64)) as *const u8, nl)
+        copy_bytes(&tab.name[0], &path[base_off], nl)
         tab.name[nl] = 0
         tab.name_len = nl
         tab.lang = detect_language(&tab.name[0], tab.name_len)
@@ -1406,7 +1240,7 @@ _gfx_vec_render:
 
     function init_tab_doc(st: *State, tab: *TabDoc, buf_id: u32, path: *const u8, plen: u32)
         tab.buf_id = buf_id
-        tab.text_buf = ((st.all_texts as u64) + ((buf_id * TEXT_CAP) as u64)) as *u8
+        tab.text_buf = &st.all_texts[buf_id * TEXT_CAP]
         tab.line_starts = &st.all_lines[buf_id * MAX_LINES]
         tab.undo_ring = &st.all_undos[buf_id * UNDO_CAP]
         tab.text_len = 0
@@ -2111,12 +1945,12 @@ _gfx_vec_render:
         if (cfg.states & (proto.STATE_FOCUSED as u32)) ~= 0 then st.focused = 1 else st.focused = 0 end
         if (cfg.states & (proto.STATE_MAXIMIZED as u32)) ~= 0 then st.maximized = 1 else st.maximized = 0 end
 
-        st.header_h_px = _gfx_scale_min1(HEADER_HEIGHT_PT, sc)
-        st.tabbar_h_px = _gfx_scale_min1(TABBAR_HEIGHT_PT, sc)
-        st.status_h_px = _gfx_scale_min1(STATUS_HEIGHT_PT, sc)
-        st.gutter_w_px = _gfx_scale_min1(GUTTER_WIDTH_PT, sc)
-        st.pad_x_px = _gfx_scale_q16(TEXT_PAD_X_PT, sc)
-        st.pad_y_px = _gfx_scale_q16(TEXT_PAD_Y_PT, sc)
+        st.header_h_px = math.scale_q16_min1(HEADER_HEIGHT_PT, sc)
+        st.tabbar_h_px = math.scale_q16_min1(TABBAR_HEIGHT_PT, sc)
+        st.status_h_px = math.scale_q16_min1(STATUS_HEIGHT_PT, sc)
+        st.gutter_w_px = math.scale_q16_min1(GUTTER_WIDTH_PT, sc)
+        st.pad_x_px = math.scale_q16(TEXT_PAD_X_PT, sc)
+        st.pad_y_px = math.scale_q16(TEXT_PAD_Y_PT, sc)
 
         recompute_font_metrics(st, fonts)
 
@@ -2145,29 +1979,6 @@ _gfx_vec_render:
     // Clipboard, Editing, Navigation & Find/Replace
     // ========================================================================
 
-    function encode_utf8(cp: u32, out: *u8): u32
-        if cp < 0x80 then
-            out[0] = cp as u8
-            return 1
-        elseif cp < 0x800 then
-            out[0] = (0xC0 | (cp >> 6)) as u8
-            out[1] = (0x80 | (cp & 0x3F)) as u8
-            return 2
-        elseif cp < 0x10000 then
-            out[0] = (0xE0 | (cp >> 12)) as u8
-            out[1] = (0x80 | ((cp >> 6) & 0x3F)) as u8
-            out[2] = (0x80 | (cp & 0x3F)) as u8
-            return 3
-        elseif cp <= 0x10FFFF then
-            out[0] = (0xF0 | (cp >> 18)) as u8
-            out[1] = (0x80 | ((cp >> 12) & 0x3F)) as u8
-            out[2] = (0x80 | ((cp >> 6) & 0x3F)) as u8
-            out[3] = (0x80 | (cp & 0x3F)) as u8
-            return 4
-        end
-        return 0
-    end
-
     export function copy_selection(st: *const State, out_buf: *u8, cap: u32): u32
         if st.tab_count == 0 then return 0 end
         local tab: *const TabDoc = &st.tabs[st.active_tab]
@@ -2176,7 +1987,7 @@ _gfx_vec_render:
         if not effective_copy_range(st, &s, &e) then return 0 end
         local n: u32 = e - s
         if n > cap then n = cap end
-        copy_bytes(out_buf, ((tab.text_buf as u64) + (s as u64)) as *const u8, n)
+        copy_bytes(out_buf, &tab.text_buf[s], n)
         return n
     end
 
@@ -2241,7 +2052,7 @@ _gfx_vec_render:
         m.len = dlen
         m.cursor_before = tab.cursor_pos
         m.group_id = grp
-        record_edit(tab, &m, ((tab.text_buf as u64) + (p as u64)) as *const u8)
+        record_edit(tab, &m, &tab.text_buf[p])
         raw_delete_at(tab, p, dlen)
         tab.cursor_pos = p
         tab.sel_anchor = p
@@ -2274,7 +2085,7 @@ _gfx_vec_render:
         m.len = dlen
         m.cursor_before = tab.cursor_pos
         m.group_id = grp
-        record_edit(tab, &m, ((tab.text_buf as u64) + (tab.cursor_pos as u64)) as *const u8)
+        record_edit(tab, &m, &tab.text_buf[tab.cursor_pos])
         raw_delete_at(tab, tab.cursor_pos, dlen)
         tab.sel_anchor = tab.cursor_pos
         rebuild_lines(tab)
@@ -2500,7 +2311,7 @@ _gfx_vec_render:
                 md.len = st.find_len
                 md.cursor_before = pos
                 md.group_id = grp
-                record_edit(tab, &md, ((tab.text_buf as u64) + (pos as u64)) as *const u8)
+                record_edit(tab, &md, &tab.text_buf[pos])
                 raw_delete_at(tab, pos, st.find_len)
                 if st.replace_len > 0 then
                     local mi: EditMeta
@@ -2559,7 +2370,7 @@ _gfx_vec_render:
         m.len = n
         m.cursor_before = cur_before
         m.group_id = grp
-        record_edit(tab, &m, ((tab.text_buf as u64) + (pos as u64)) as *const u8)
+        record_edit(tab, &m, &tab.text_buf[pos])
         raw_delete_at(tab, pos, n)
     end
 
@@ -2784,7 +2595,7 @@ _gfx_vec_render:
                 while off < slen do
                     local ch: u32 = slen - off
                     if ch > 128 then ch = 128 end
-                    copy_bytes(&tmp[0], ((tab.text_buf as u64) + ((s + off) as u64)) as *const u8, ch)
+                    copy_bytes(&tmp[0], &tab.text_buf[s + off], ch)
                     grouped_insert_at(tab, e + off, &tmp[0], ch, cur_before, grp)
                     off += ch
                 end
@@ -2803,7 +2614,7 @@ _gfx_vec_render:
                 while off < blen do
                     local ch: u32 = blen - off
                     if ch > 128 then ch = 128 end
-                    copy_bytes(&tmp[0], ((tab.text_buf as u64) + ((bs + off) as u64)) as *const u8, ch)
+                    copy_bytes(&tmp[0], &tab.text_buf[bs + off], ch)
                     grouped_insert_at(tab, be + 1 + off, &tmp[0], ch, cur_before, grp)
                     off += ch
                 end
@@ -2824,7 +2635,7 @@ _gfx_vec_render:
             while off < llen do
                 local ch: u32 = llen - off
                 if ch > 128 then ch = 128 end
-                copy_bytes(&tmp[0], ((tab.text_buf as u64) + ((ls + off) as u64)) as *const u8, ch)
+                copy_bytes(&tmp[0], &tab.text_buf[ls + off], ch)
                 grouped_insert_at(tab, le + 1 + off, &tmp[0], ch, cur_before, grp)
                 off += ch
             end
@@ -2870,7 +2681,7 @@ _gfx_vec_render:
             while off < plen do
                 local ch: u32 = plen - off
                 if ch > 128 then ch = 128 end
-                copy_bytes(&tmp[0], ((tab.text_buf as u64) + ((p_start + off) as u64)) as *const u8, ch)
+                copy_bytes(&tmp[0], &tab.text_buf[p_start + off], ch)
                 grouped_insert_at(tab, last_le + 1 + off, &tmp[0], ch, cur_before, grp)
                 off += ch
             end
@@ -2896,7 +2707,7 @@ _gfx_vec_render:
             while rem > 0 do
                 local ch: u32 = rem
                 if ch > 128 then ch = 128 end
-                copy_bytes(&tmp[0], ((tab.text_buf as u64) + (src_cur as u64)) as *const u8, ch)
+                copy_bytes(&tmp[0], &tab.text_buf[src_cur], ch)
                 grouped_insert_at(tab, dst_cur, &tmp[0], ch, cur_before, grp)
                 src_cur += ch
                 dst_cur += ch
@@ -2966,7 +2777,7 @@ _gfx_vec_render:
                 has_nonempty = true
                 if ind < min_indent then min_indent = ind end
                 local rem: u32 = le - (ls + ind)
-                if rem < plen or not bytes_eq(((tab.text_buf as u64) + ((ls + ind) as u64)) as *const u8, plen, &pfx[0], plen) then
+                if rem < plen or not bytes_eq(&tab.text_buf[ls + ind], plen, &pfx[0], plen) then
                     all_commented = false
                 end
             end
@@ -2998,7 +2809,7 @@ _gfx_vec_render:
                         while te > ls + ind + plen and (tab.text_buf[te - 1] == (' ' as u8) or tab.text_buf[te - 1] == 9) do
                             te -= 1
                         end
-                        if te >= ls + ind + plen + slen and bytes_eq(((tab.text_buf as u64) + ((te - slen) as u64)) as *const u8, slen, &sfx[0], slen) then
+                        if te >= ls + ind + plen + slen and bytes_eq(&tab.text_buf[te - slen], slen, &sfx[0], slen) then
                             local del_s: u32 = te - slen
                             local del_n: u32 = slen
                             if del_s > ls + ind + plen and tab.text_buf[del_s - 1] == (' ' as u8) then
@@ -3658,7 +3469,7 @@ _gfx_vec_render:
             out.action = ACTION_REPAINT
         elseif ev.utf32 >= 0x20 then
             local tmp: [4]u8
-            local n: u32 = encode_utf8(ev.utf32, &tmp[0])
+            local n: u32 = unicode.utf8_encode_bounded(ev.utf32, &tmp[0], 4) as u32
             if n > 0 then
                 insert_bytes(st, &tmp[0], n)
                 out.action = ACTION_REPAINT
@@ -3743,7 +3554,7 @@ _gfx_vec_render:
         local tc: i32 = st.tab_count as i32
         if tc < 1 then tc = 1 end
         local tw: i32 = 160
-        local per: i32 = _gfx_div_u64(avail as u64, tc as u64) as i32
+        local per: i32 = math.divide_unsigned_64(avail as u64, tc as u64) as i32
         if per < tw then tw = per end
         if tw > 220 then tw = 220 end
         if tw < 64 then tw = 64 end
@@ -3898,7 +3709,7 @@ _gfx_vec_render:
         if rows == 0 then return 99 end
         local ry: i32 = ly - py - 6
         if ry < 0 then return 99 end
-        local idx: u32 = _gfx_div_u64(ry as u64, 26) as u32
+        local idx: u32 = math.divide_unsigned_64(ry as u64, 26) as u32
         if idx < rows then return idx as i8 end
         return 99
     end
@@ -3934,7 +3745,7 @@ _gfx_vec_render:
         if lx < px or lx >= px + LANG_W_PT or ly < py or ly >= py + ph then return -1 end
         local ry: i32 = ly - py - 6
         if ry < 0 then return 99 end
-        local idx: u32 = _gfx_div_u64(ry as u64, 26) as u32
+        local idx: u32 = math.divide_unsigned_64(ry as u64, 26) as u32
         if idx < 8 then return idx as i8 end
         return 99
     end
@@ -3949,19 +3760,19 @@ _gfx_vec_render:
 
     function pointer_to_text_pos(st: *const State, lx: i32, ly: i32): u32
         local tab: *const TabDoc = &st.tabs[st.active_tab]
-        local sx_px: i32 = _gfx_scale_q16(sidebar_cur_w_pt(st), st.scale_q16)
-        local top_px: i32 = _gfx_scale_q16(editor_top_pt(st), st.scale_q16)
-        local px: i32 = _gfx_scale_q16(lx, st.scale_q16)
-        local py: i32 = _gfx_scale_q16(ly, st.scale_q16)
+        local sx_px: i32 = math.scale_q16(sidebar_cur_w_pt(st), st.scale_q16)
+        local top_px: i32 = math.scale_q16(editor_top_pt(st), st.scale_q16)
+        local px: i32 = math.scale_q16(lx, st.scale_q16)
+        local py: i32 = math.scale_q16(ly, st.scale_q16)
         local rel_y: i32 = py - top_px - st.pad_y_px
         if rel_y < 0 then rel_y = 0 end
-        local clicked_row: u32 = _gfx_div_u64(rel_y as u64, st.cell_h_px as u64) as u32
+        local clicked_row: u32 = math.divide_unsigned_64(rel_y as u64, st.cell_h_px as u64) as u32
         local target_ln: u32 = tab.scroll_line + clicked_row
         if target_ln >= tab.line_count then target_ln = tab.line_count - 1 end
 
         local rel_x: i32 = px - sx_px - st.gutter_w_px - st.pad_x_px + (st.cell_w_px >> 1)
         if rel_x < 0 then rel_x = 0 end
-        local clicked_col: u32 = tab.scroll_col + (_gfx_div_u64(rel_x as u64, st.cell_w_px as u64) as u32)
+        local clicked_col: u32 = tab.scroll_col + (math.divide_unsigned_64(rel_x as u64, st.cell_w_px as u64) as u32)
         local ls: u32 = tab.line_starts[target_ln]
         local le: u32 = line_end_pos(tab, target_ln)
         local llen: u32 = le - ls
@@ -3995,14 +3806,14 @@ _gfx_vec_render:
         local tab: *const TabDoc = &st.tabs[st.active_tab]
         if tab.line_count <= st.visible_lines then return false end
         local sc: u32 = st.scale_q16
-        local body_y: i32 = _gfx_scale_q16(editor_top_pt(st), sc)
+        local body_y: i32 = math.scale_q16(editor_top_pt(st), sc)
         local body_h: i32 = st.native_h - body_y - st.status_h_px
-        local top_px: i32 = body_y + _gfx_scale_q16(4, sc)
-        local track_h: i32 = body_h - _gfx_scale_q16(8, sc)
+        local top_px: i32 = body_y + math.scale_q16(4, sc)
+        local track_h: i32 = body_h - math.scale_q16(8, sc)
         if track_h < 32 then return false end
 
-        local thumb_h: i32 = _gfx_div_u64((track_h as u64) * (st.visible_lines as u64), tab.line_count as u64) as i32
-        local min_h: i32 = _gfx_scale_min1(24, sc)
+        local thumb_h: i32 = math.divide_unsigned_64((track_h as u64) * (st.visible_lines as u64), tab.line_count as u64) as i32
+        local min_h: i32 = math.scale_q16_min1(24, sc)
         if thumb_h < min_h then thumb_h = min_h end
         if thumb_h > track_h then thumb_h = track_h end
 
@@ -4012,7 +3823,7 @@ _gfx_vec_render:
         if max_sc > 0 then
             local cur_s: u32 = tab.scroll_line
             if cur_s > max_sc then cur_s = max_sc end
-            thumb_y = top_px + (_gfx_div_u64((travel as u64) * (cur_s as u64), max_sc as u64) as i32)
+            thumb_y = top_px + (math.divide_unsigned_64((travel as u64) * (cur_s as u64), max_sc as u64) as i32)
         end
         out_top[0] = top_px
         out_track_h[0] = track_h
@@ -4036,7 +3847,7 @@ _gfx_vec_render:
         if ny < top_px then ny = top_px end
         if ny > top_px + travel then ny = top_px + travel end
         local rel: u64 = (ny - top_px) as u64
-        local new_sc: u32 = _gfx_div_u64(rel * (max_sc as u64) + ((travel as u64) >> 1), travel as u64) as u32
+        local new_sc: u32 = math.divide_unsigned_64(rel * (max_sc as u64) + ((travel as u64) >> 1), travel as u64) as u32
         if new_sc > max_sc then new_sc = max_sc end
         if new_sc ~= tab.scroll_line then
             tab.scroll_line = new_sc
@@ -4298,7 +4109,7 @@ _gfx_vec_render:
 
         if kind == (proto.POINTER_MOVE as u32) or kind == (proto.POINTER_ENTER as u32) then
             if st.sb_dragging ~= 0 then
-                local py: i32 = _gfx_scale_q16(ly, st.scale_q16)
+                local py: i32 = math.scale_q16(ly, st.scale_q16)
                 if ed_scrollbar_drag_to(st, py) then
                     out.action = ACTION_REPAINT
                 end
@@ -4398,7 +4209,7 @@ _gfx_vec_render:
             end
             local new_th: i32 = -1
             if sw > 0 and lx < sw - 3 and ly >= HEADER_HEIGHT_PT + 28 and ly < ed_bot then
-                local row_i: u32 = _gfx_div_u64((ly - HEADER_HEIGHT_PT - 28) as u64, TREE_ROW_H_PT as u64) as u32
+                local row_i: u32 = math.divide_unsigned_64((ly - HEADER_HEIGHT_PT - 28) as u64, TREE_ROW_H_PT as u64) as u32
                 local idx: u32 = st.tree_scroll + row_i
                 if idx < st.tree_count then new_th = idx as i32 end
             end
@@ -4493,7 +4304,7 @@ _gfx_vec_render:
 
             // Sidebar file click
             if sw > 0 and lx < sw and ly >= HEADER_HEIGHT_PT + 28 and ly < ed_bot then
-                local row_i: u32 = _gfx_div_u64((ly - HEADER_HEIGHT_PT - 28) as u64, TREE_ROW_H_PT as u64) as u32
+                local row_i: u32 = math.divide_unsigned_64((ly - HEADER_HEIGHT_PT - 28) as u64, TREE_ROW_H_PT as u64) as u32
                 local idx: u32 = st.tree_scroll + row_i
                 if idx < st.tree_count and st.tree[idx].is_dir == 0 then
                     out.action = ACTION_OPEN_TREE_FILE
@@ -4671,7 +4482,7 @@ _gfx_vec_render:
             if pw > 0 and lx >= ed_right and lx < st.log_w and ly >= ed_top and ly < ed_bot then
                 // 3-segment backdrop switcher in 28 pt mini-header (x = log_w - 86 .. log_w - 8, y = ed_top + 4 .. ed_top + 24)
                 if ly >= ed_top + 3 and ly < ed_top + 25 and lx >= st.log_w - 86 and lx < st.log_w - 8 then
-                    local seg: i32 = _gfx_div_u64((lx - (st.log_w - 86)) as u64, 26) as i32
+                    local seg: i32 = math.divide_unsigned_64((lx - (st.log_w - 86)) as u64, 26) as i32
                     if seg < 0 then seg = 0 end
                     if seg > 2 then seg = 2 end
                     st.preview_backdrop = seg as u8
@@ -4695,7 +4506,7 @@ _gfx_vec_render:
                 local thumb_y: i32 = 0
                 local thumb_h: i32 = 0
                 if ed_scrollbar_geom(st, &top_px, &track_h, &thumb_y, &thumb_h) then
-                    local py: i32 = _gfx_scale_q16(ly, st.scale_q16)
+                    local py: i32 = math.scale_q16(ly, st.scale_q16)
                     if py >= thumb_y and py < thumb_y + thumb_h then
                         st.sb_drag_offset_y = py - thumb_y
                     else
@@ -4932,8 +4743,8 @@ _gfx_vec_render:
             tc.check_b = 0xFFDCDCDC
         end
 
-        local accent500: u32 = _gfx_accent_shade(st.accent, color.SHADE_500 as u32)
-        local accent300: u32 = _gfx_accent_shade(st.accent, color.SHADE_300 as u32)
+        local accent500: u32 = color.accent_shade(st.accent, color.SHADE_500 as u32)
+        local accent300: u32 = color.accent_shade(st.accent, color.SHADE_300 as u32)
 
         // Exact 4 elementary OS 8 Code color scheme matrices
         if scheme == SCHEME_ELEM_LIGHT then
@@ -5053,26 +4864,22 @@ _gfx_vec_render:
             return false
         end
         local entry: vec.PackEntry
-        if _gfx_pack_find(res.icons_pack, res.icons_len, name_ptr, name_len, &entry) ~= 0 then
+        if vec.pack_find(res.icons_pack, res.icons_len, name_ptr, name_len, &entry) ~= 0 then
             return false
         end
-        local rspec: vec.RenderSpec
-        rspec.src_ptr = entry.payload_ptr
-        rspec.src_len = entry.payload_len as u64
-        rspec.scratch_ptr = res.scratch as u64
-        rspec.scratch_len = res.scratch_len
-        rspec.dst_x = ib.x
-        rspec.dst_y = ib.y
-        rspec.dst_width = ib.size
-        rspec.dst_height = ib.size
-        rspec.tint_argb = ib.tint
+        local rspec: vec.RenderSpec = {
+            src_ptr = entry.payload_ptr,
+            src_len = entry.payload_len as u64,
+            scratch_ptr = res.scratch as u64,
+            scratch_len = res.scratch_len,
+            dst_x = ib.x, dst_y = ib.y, dst_width = ib.size, dst_height = ib.size,
+            tint_argb = ib.tint,
+            ..0,
+        }
         if (entry.kind as u32) == (vec.PACK_KIND_DEFLATE as u32) then
             rspec.flags = vec.RENDER_DEFLATE as u32
-        else
-            rspec.flags = 0
         end
-        rspec.out_diag = 0
-        return _gfx_vec_render(surf_dst, &rspec) == 0
+        return vec.render(surf_dst, &rspec) == 0
     end
 
     function draw_label(surf_dst: *blit.BlitSurface, res: *const RenderResources, spec: *const LabelSpec, text: *const u8, tlen: u64)
@@ -5080,21 +4887,20 @@ _gfx_vec_render:
         local lm: font.LineMetrics
         local asc: i32 = (spec.ppem_q6 >> 6) as i32
         local lh: i32 = asc + 4
-        if _gfx_line_metrics(res.fonts, spec.face, spec.ppem_q6, &lm) == 0 then
+        if font.line_metrics(res.fonts, spec.face, spec.ppem_q6, &lm) == 0 then
             asc = lm.ascent_px
             if lm.line_h_px > 0 then lh = lm.line_h_px end
         end
-        local dp: font.DrawParams
-        dp.face = spec.face
-        dp.ppem_q6 = spec.ppem_q6
-        dp.x_q6 = spec.x << 6
-        dp.base_y = spec.y + ((spec.h - lh) >> 1) + asc
-        dp.fg_argb = spec.fg
-        dp.flags = 0
-        dp.cell_w = 0
-        dp._pad = 0
+        local dp: font.DrawParams = {
+            face = spec.face,
+            ppem_q6 = spec.ppem_q6,
+            x_q6 = spec.x << 6,
+            base_y = spec.y + ((spec.h - lh) >> 1) + asc,
+            fg_argb = spec.fg,
+            ..0,
+        }
         if spec.align ~= 0 then
-            local tw_q6: i32 = _gfx_measure_text(res.fonts, &dp, text, tlen)
+            local tw_q6: i32 = font.measure_text(res.fonts, &dp, text, tlen)
             local tw: i32 = (tw_q6 + 63) >> 6
             if spec.align == 1 and tw < spec.w then
                 dp.x_q6 = (spec.x + ((spec.w - tw) >> 1)) << 6
@@ -5102,27 +4908,22 @@ _gfx_vec_render:
                 dp.x_q6 = (spec.x + spec.w - tw) << 6
             end
         end
-        _gfx_draw_text(res.fonts, surf_dst, &dp, text, tlen)
+        font.draw_text(res.fonts, surf_dst, &dp, text, tlen)
     end
 
     function paint_hb_pill(surf_dst: *blit.BlitSurface, br: *const BoxRect, dark: bool, depressed: bool)
-        local p: surf.RoundedBoxSpec
-        p.x = br.x
-        p.y = br.y
-        p.width = br.w
-        p.height = br.h
-        p.radius_px = br.rad
-        p._pad = 0
         local tint: u32 = 0x14000000
         if dark then tint = 0x1AFFFFFF end
         if depressed then
             if dark then tint = 0x2AFFFFFF else tint = 0x22000000 end
         end
-        p.fill_top = tint
-        p.fill_bottom = tint
-        p.border_color = 0
-        p.highlight_color = 0
-        _gfx_draw_rounded(surf_dst, &p)
+        local p: surf.RoundedBoxSpec = {
+            x = br.x, y = br.y, width = br.w, height = br.h,
+            radius_px = br.rad,
+            fill_top = tint, fill_bottom = tint,
+            ..0,
+        }
+        surf.draw_rounded_box(surf_dst, &p)
     end
 
     function paint_header(st: *const State, surf_dst: *blit.BlitSurface, res: *const RenderResources, tc: *const ThemeColors)
@@ -5131,32 +4932,27 @@ _gfx_vec_render:
         local nw: i32 = st.native_w
         local dark: bool = (tc.dark ~= 0)
 
-        local box: surf.RoundedBoxSpec
-        box.x = 0
-        box.y = 0
-        box.width = nw
-        box.height = hh
-        box.radius_px = 0
-        box._pad = 0
-        box.fill_top = tc.hb_top
-        box.fill_bottom = tc.hb_bot
-        box.border_color = 0
-        box.highlight_color = tc.hb_hi
-        _gfx_draw_bordered(surf_dst, &box)
+        local box: surf.RoundedBoxSpec = {
+            width = nw, height = hh,
+            fill_top = tc.hb_top, fill_bottom = tc.hb_bot,
+            highlight_color = tc.hb_hi,
+            ..0,
+        }
+        surf.draw_bordered_box(surf_dst, &box)
 
-        local border_h: i32 = _gfx_scale_min1(1, sc)
+        local border_h: i32 = math.scale_q16_min1(1, sc)
         if hh > border_h then
             blit.fill_rect(surf_dst, 0, hh - border_h, nw, border_h, tc.hb_border)
         end
 
-        local btn_sz: i32 = _gfx_scale_min1(28, sc)
+        local btn_sz: i32 = math.scale_q16_min1(28, sc)
         local btn_y: i32 = (hh - btn_sz) >> 1
-        local icon_sz: i32 = _gfx_scale_min1(16, sc)
-        local rad4: i32 = _gfx_scale_min1(4, sc)
-        local a300: u32 = _gfx_accent_shade(st.accent, color.SHADE_300 as u32)
-        local a500: u32 = _gfx_accent_shade(st.accent, color.SHADE_500 as u32)
-        local a700: u32 = _gfx_accent_shade(st.accent, color.SHADE_700 as u32)
-        local a900: u32 = _gfx_accent_shade(st.accent, color.SHADE_900 as u32)
+        local icon_sz: i32 = math.scale_q16_min1(16, sc)
+        local rad4: i32 = math.scale_q16_min1(4, sc)
+        local a300: u32 = color.accent_shade(st.accent, color.SHADE_300 as u32)
+        local a500: u32 = color.accent_shade(st.accent, color.SHADE_500 as u32)
+        local a700: u32 = color.accent_shade(st.accent, color.SHADE_700 as u32)
+        local a900: u32 = color.accent_shade(st.accent, color.SHADE_900 as u32)
         local dim_fg: u32 = 0x58222222
         if dark then dim_fg = 0x58F2F2F2 end
         local ib: IconBox
@@ -5176,7 +4972,7 @@ _gfx_vec_render:
 
         // ---- Start Group: [Close][Sidebar][Open][New][Save] ----
         // 1. Close (x=6..34)
-        local x_cls: i32 = _gfx_scale_q16(6, sc)
+        local x_cls: i32 = math.scale_q16(6, sc)
         if st.ctrl_hover == CTRL_CLOSE or (st.ctrl_press == CTRL_CLOSE and st.ctrl_inside ~= 0) then
             br.x = x_cls; br.rad = btn_sz >> 1
             paint_hb_pill(surf_dst, &br, dark, st.ctrl_press == CTRL_CLOSE and st.ctrl_inside ~= 0)
@@ -5188,7 +4984,7 @@ _gfx_vec_render:
         end
 
         // 2. Sidebar Toggle (x=38..66)
-        local x_sb: i32 = _gfx_scale_q16(38, sc)
+        local x_sb: i32 = math.scale_q16(38, sc)
         if st.sidebar_open ~= 0 or st.ctrl_hover == CTRL_SIDEBAR or (st.ctrl_press == CTRL_SIDEBAR and st.ctrl_inside ~= 0) then
             br.x = x_sb; br.rad = rad4
             paint_hb_pill(surf_dst, &br, dark, st.sidebar_open ~= 0)
@@ -5196,20 +4992,20 @@ _gfx_vec_render:
         ib.x = x_sb + ((btn_sz - icon_sz) >> 1)
         ib.tint = tc.hb_fg
         if not draw_icon(surf_dst, res, "panel-left-symbolic", 19, &ib) then
-            local gpx: i32 = x_sb + _gfx_scale_q16(6, sc)
-            local gpy: i32 = btn_y + _gfx_scale_q16(7, sc)
-            local gpw: i32 = _gfx_scale_min1(16, sc)
-            local gph: i32 = _gfx_scale_min1(14, sc)
+            local gpx: i32 = x_sb + math.scale_q16(6, sc)
+            local gpy: i32 = btn_y + math.scale_q16(7, sc)
+            local gpw: i32 = math.scale_q16_min1(16, sc)
+            local gph: i32 = math.scale_q16_min1(14, sc)
             local gbox: surf.RoundedBoxSpec
             gbox.x = gpx; gbox.y = gpy; gbox.width = gpw; gbox.height = gph
-            gbox.radius_px = _gfx_scale_min1(2, sc); gbox._pad = 0
+            gbox.radius_px = math.scale_q16_min1(2, sc); gbox._pad = 0
             gbox.fill_top = 0; gbox.fill_bottom = 0; gbox.border_color = tc.hb_fg; gbox.highlight_color = 0
-            _gfx_draw_bordered(surf_dst, &gbox)
-            blit.fill_rect(surf_dst, gpx + _gfx_scale_min1(5, sc), gpy, _gfx_scale_min1(1, sc), gph, tc.hb_fg)
+            surf.draw_bordered_box(surf_dst, &gbox)
+            blit.fill_rect(surf_dst, gpx + math.scale_q16_min1(5, sc), gpy, math.scale_q16_min1(1, sc), gph, tc.hb_fg)
         end
 
         // 3. Open File (x=70..98)
-        local x_open: i32 = _gfx_scale_q16(70, sc)
+        local x_open: i32 = math.scale_q16(70, sc)
         if st.path_bar_mode == 1 or st.ctrl_hover == CTRL_OPEN or (st.ctrl_press == CTRL_OPEN and st.ctrl_inside ~= 0) then
             br.x = x_open; br.rad = rad4
             paint_hb_pill(surf_dst, &br, dark, st.path_bar_mode == 1 or (st.ctrl_press == CTRL_OPEN and st.ctrl_inside ~= 0))
@@ -5221,7 +5017,7 @@ _gfx_vec_render:
         end
 
         // 4. New Scratch File (x=102..130)
-        local x_new: i32 = _gfx_scale_q16(102, sc)
+        local x_new: i32 = math.scale_q16(102, sc)
         if st.ctrl_hover == CTRL_NEW or (st.ctrl_press == CTRL_NEW and st.ctrl_inside ~= 0) then
             br.x = x_new; br.rad = rad4
             paint_hb_pill(surf_dst, &br, dark, st.ctrl_press == CTRL_NEW and st.ctrl_inside ~= 0)
@@ -5233,7 +5029,7 @@ _gfx_vec_render:
         end
 
         // 5. Save File (x=134..162) — Accent fill when modified, muted when clean/0-tabs/read-only
-        local x_save: i32 = _gfx_scale_q16(134, sc)
+        local x_save: i32 = math.scale_q16(134, sc)
         local can_save: bool = (st.tab_count > 0 and st.tabs[st.active_tab].read_only == 0)
         local is_mod: bool = (can_save and st.tabs[st.active_tab].modified ~= 0)
         local save_fg: u32 = dim_fg
@@ -5248,7 +5044,7 @@ _gfx_vec_render:
             else
                 sbox.fill_top = a300; sbox.fill_bottom = a500; sbox.border_color = a700; sbox.highlight_color = 0x34FFFFFF
             end
-            _gfx_draw_bordered(surf_dst, &sbox)
+            surf.draw_bordered_box(surf_dst, &sbox)
             save_fg = 0xFFFFFFFF
         elseif can_save then
             if st.ctrl_hover == CTRL_SAVE or (st.ctrl_press == CTRL_SAVE and st.ctrl_inside ~= 0) then
@@ -5265,7 +5061,7 @@ _gfx_vec_render:
 
         // ---- End Group: [Preview (.gvec only)][Find][Settings][Maximize] ----
         // 6. Maximize (log_w - 34 .. log_w - 6)
-        local x_max: i32 = _gfx_scale_q16(st.log_w - 34, sc)
+        local x_max: i32 = math.scale_q16(st.log_w - 34, sc)
         if st.ctrl_hover == CTRL_MAXIMIZE or (st.ctrl_press == CTRL_MAXIMIZE and st.ctrl_inside ~= 0) then
             br.x = x_max; br.rad = btn_sz >> 1
             paint_hb_pill(surf_dst, &br, dark, st.ctrl_press == CTRL_MAXIMIZE and st.ctrl_inside ~= 0)
@@ -5283,11 +5079,11 @@ _gfx_vec_render:
             bsq.x = ib.x + 2; bsq.y = ib.y + 2; bsq.width = icon_sz - 4; bsq.height = icon_sz - 4
             bsq.radius_px = 1; bsq._pad = 0; bsq.fill_top = 0; bsq.fill_bottom = 0
             bsq.border_color = tc.hb_fg; bsq.highlight_color = 0
-            _gfx_draw_bordered(surf_dst, &bsq)
+            surf.draw_bordered_box(surf_dst, &bsq)
         end
 
         // 7. Settings Menu gear (log_w - 66 .. log_w - 38)
-        local x_menu: i32 = _gfx_scale_q16(st.log_w - 66, sc)
+        local x_menu: i32 = math.scale_q16(st.log_w - 66, sc)
         if st.popover_mode == POP_SETTINGS or st.ctrl_hover == CTRL_MENU or (st.ctrl_press == CTRL_MENU and st.ctrl_inside ~= 0) then
             br.x = x_menu; br.rad = rad4
             paint_hb_pill(surf_dst, &br, dark, st.popover_mode == POP_SETTINGS)
@@ -5299,7 +5095,7 @@ _gfx_vec_render:
         end
 
         // 8. Find Toggle (log_w - 98 .. log_w - 70)
-        local x_find: i32 = _gfx_scale_q16(st.log_w - 98, sc)
+        local x_find: i32 = math.scale_q16(st.log_w - 98, sc)
         if st.tab_count > 0 and (st.find_mode ~= 0 or st.ctrl_hover == CTRL_FIND or (st.ctrl_press == CTRL_FIND and st.ctrl_inside ~= 0)) then
             br.x = x_find; br.rad = rad4
             paint_hb_pill(surf_dst, &br, dark, st.find_mode ~= 0)
@@ -5316,8 +5112,8 @@ _gfx_vec_render:
         if prev_w_pt > 0 then
             local prev_x_pt: i32 = right_lim_pt - prev_w_pt
             right_lim_pt = prev_x_pt - 4
-            local prev_x: i32 = _gfx_scale_q16(prev_x_pt, sc)
-            local prev_w: i32 = _gfx_scale_min1(prev_w_pt, sc)
+            local prev_x: i32 = math.scale_q16(prev_x_pt, sc)
+            local prev_w: i32 = math.scale_q16_min1(prev_w_pt, sc)
             local pbox: surf.RoundedBoxSpec
             pbox.x = prev_x; pbox.y = btn_y; pbox.width = prev_w; pbox.height = btn_sz
             pbox.radius_px = rad4; pbox._pad = 0
@@ -5329,19 +5125,19 @@ _gfx_vec_render:
                 pbox.border_color = a500
             end
             pbox.highlight_color = 0
-            _gfx_draw_bordered(surf_dst, &pbox)
+            surf.draw_bordered_box(surf_dst, &pbox)
             local prev_fg: u32 = tc.hb_fg
             if st.preview_open ~= 0 then prev_fg = 0xFFFFFFFF end
             if prev_w_pt >= 60 then
-                ib.x = prev_x + _gfx_scale_q16(7, sc)
+                ib.x = prev_x + math.scale_q16(7, sc)
                 ib.tint = prev_fg
                 draw_icon(surf_dst, res, "view-dual-symbolic", 18, &ib)
                 local ls_pr: LabelSpec
                 ls_pr.face = font.FACE_SANS_SEMIBOLD as u32
                 ls_pr.ppem_q6 = ((11 * sc) + 512) >> 10
-                ls_pr.x = prev_x + _gfx_scale_q16(26, sc)
+                ls_pr.x = prev_x + math.scale_q16(26, sc)
                 ls_pr.y = btn_y
-                ls_pr.w = prev_w - _gfx_scale_q16(30, sc)
+                ls_pr.w = prev_w - math.scale_q16(30, sc)
                 ls_pr.h = btn_sz
                 ls_pr.fg = prev_fg
                 ls_pr.align = 0
@@ -5356,8 +5152,8 @@ _gfx_vec_render:
         end
 
         // ---- Center: 2-line Document Title + Folder Subtitle (or single-line "Code" at 0 tabs) ----
-        local title_l: i32 = _gfx_scale_q16(170, sc)
-        local title_r: i32 = _gfx_scale_q16(right_lim_pt - 6, sc)
+        local title_l: i32 = math.scale_q16(170, sc)
+        local title_r: i32 = math.scale_q16(right_lim_pt - 6, sc)
         if title_r > title_l + 24 then
             blit.set_clip(surf_dst, title_l, 0, title_r, hh)
             local ls_t: LabelSpec
@@ -5384,16 +5180,16 @@ _gfx_vec_render:
                 end
                 ls_t.face = font.FACE_SANS_BOLD as u32
                 ls_t.ppem_q6 = ((13 * sc) + 512) >> 10
-                ls_t.y = _gfx_scale_q16(4, sc)
-                ls_t.h = _gfx_scale_min1(20, sc)
+                ls_t.y = math.scale_q16(4, sc)
+                ls_t.h = math.scale_q16_min1(20, sc)
                 ls_t.fg = tc.hb_fg
                 draw_label(surf_dst, res, &ls_t, &tline[0], tl as u64)
 
                 if st.subtitle_len > 0 then
                     ls_t.face = font.FACE_SANS_REGULAR as u32
                     ls_t.ppem_q6 = ((11 * sc) + 512) >> 10
-                    ls_t.y = _gfx_scale_q16(23, sc)
-                    ls_t.h = _gfx_scale_min1(16, sc)
+                    ls_t.y = math.scale_q16(23, sc)
+                    ls_t.h = math.scale_q16_min1(16, sc)
                     ls_t.fg = tc.hb_sub_fg
                     draw_label(surf_dst, res, &ls_t, &st.subtitle[0], st.subtitle_len as u64)
                 end
@@ -5493,7 +5289,7 @@ _gfx_vec_render:
         local llen: u32 = le - ls
         if llen == 0 then return end
 
-        local ptr: *const u8 = ((tab.text_buf as u64) + (ls as u64)) as *const u8
+        local ptr: *const u8 = &tab.text_buf[ls]
         local cw: i32 = st.cell_w_px
         local base_y: i32 = lg.row_y + st.cell_ascent_px
         local lang: u32 = tab.lang
@@ -5640,7 +5436,7 @@ _gfx_vec_render:
                 while i < llen and (is_ident_char(ptr[i]) or ((lang == LANG_CSS or lang == LANG_UIML or lang == LANG_TOML) and ptr[i] == ('-' as u8))) do
                     i += 1
                 end
-                local tptr: *const u8 = ((ptr as u64) + (tok_start as u64)) as *const u8
+                local tptr: *const u8 = &ptr[tok_start]
                 local tlen: u32 = i - tok_start
                 local look: u32 = i
                 while look < llen and (ptr[look] == (' ' as u8) or ptr[look] == 9) do
@@ -5685,8 +5481,8 @@ _gfx_vec_render:
                 if rx >= lg.max_x then break end
                 dp.x_q6 = rx << 6
                 dp.fg_argb = col_argb
-                local run_ptr: *const u8 = ((ptr as u64) + (draw_s as u64)) as *const u8
-                _gfx_draw_text(res.fonts, surf_dst, &dp, run_ptr, (i - draw_s) as u64)
+                local run_ptr: *const u8 = &ptr[draw_s]
+                font.draw_text(res.fonts, surf_dst, &dp, run_ptr, (i - draw_s) as u64)
             end
         end
     end
@@ -5699,31 +5495,31 @@ _gfx_vec_render:
         local sw_pt: i32 = sidebar_cur_w_pt(st)
         if sw_pt <= 0 then return end
         local sc: u32 = st.scale_q16
-        local sw: i32 = _gfx_scale_q16(sw_pt, sc)
+        local sw: i32 = math.scale_q16(sw_pt, sc)
         local by: i32 = st.header_h_px
         local bh: i32 = st.native_h - st.header_h_px - st.status_h_px
         if bh <= 0 then return end
-        local sep_w: i32 = _gfx_scale_min1(1, sc)
+        local sep_w: i32 = math.scale_q16_min1(1, sc)
 
         blit.set_clip(surf_dst, 0, by, sw, by + bh)
         blit.fill_rect(surf_dst, 0, by, sw - sep_w, bh, tc.side_bg)
         blit.fill_rect(surf_dst, sw - sep_w, by, sep_w, bh, tc.side_sep)
 
         // Header label: "PROJECT FILES"
-        local hdr_h: i32 = _gfx_scale_min1(28, sc)
+        local hdr_h: i32 = math.scale_q16_min1(28, sc)
         local ls_h: LabelSpec
         ls_h.face = font.FACE_SANS_SEMIBOLD as u32
         ls_h.ppem_q6 = ((11 * sc) + 512) >> 10
-        ls_h.x = _gfx_scale_q16(12, sc)
+        ls_h.x = math.scale_q16(12, sc)
         ls_h.y = by
-        ls_h.w = sw - _gfx_scale_q16(20, sc)
+        ls_h.w = sw - math.scale_q16(20, sc)
         ls_h.h = hdr_h
         ls_h.fg = tc.side_dim
         ls_h.align = 0
         draw_label(surf_dst, res, &ls_h, "PROJECT FILES", 13)
 
-        local row_h: i32 = _gfx_scale_min1(TREE_ROW_H_PT, sc)
-        local accent500: u32 = _gfx_accent_shade(st.accent, color.SHADE_500 as u32)
+        local row_h: i32 = math.scale_q16_min1(TREE_ROW_H_PT, sc)
+        local accent500: u32 = color.accent_shade(st.accent, color.SHADE_500 as u32)
         local ppem: u32 = ((12 * sc) + 512) >> 10
 
         local idx: u32 = st.tree_scroll
@@ -5743,13 +5539,13 @@ _gfx_vec_render:
                 blit.blend_straight_rect(surf_dst, 0, ry, sw - sep_w, row_h, tc.side_hov)
             end
 
-            local ind_px: i32 = _gfx_scale_q16(12 + ((it.indent as i32) * 14), sc)
+            local ind_px: i32 = math.scale_q16(12 + ((it.indent as i32) * 14), sc)
             local ls_it: LabelSpec
             if it.is_dir ~= 0 then ls_it.face = font.FACE_SANS_SEMIBOLD as u32 else ls_it.face = font.FACE_SANS_REGULAR as u32 end
             ls_it.ppem_q6 = ppem
             ls_it.x = ind_px
             ls_it.y = ry
-            ls_it.w = sw - ind_px - _gfx_scale_q16(8, sc)
+            ls_it.w = sw - ind_px - math.scale_q16(8, sc)
             ls_it.h = row_h
             if is_open then
                 ls_it.fg = 0xFFFFFFFF
@@ -5774,12 +5570,12 @@ _gfx_vec_render:
         local x0_pt: i32 = 0
         local tw_pt: i32 = 0
         tab_bar_geom(st, &x0_pt, &tw_pt)
-        local sx: i32 = _gfx_scale_q16(sw_pt, sc)
+        local sx: i32 = math.scale_q16(sw_pt, sc)
         local ty: i32 = st.header_h_px
         local th: i32 = st.tabbar_h_px
-        local sep: i32 = _gfx_scale_min1(1, sc)
-        local accent500: u32 = _gfx_accent_shade(st.accent, color.SHADE_500 as u32)
-        local lead_w: i32 = _gfx_scale_min1(30, sc)
+        local sep: i32 = math.scale_q16_min1(1, sc)
+        local accent500: u32 = color.accent_shade(st.accent, color.SHADE_500 as u32)
+        local lead_w: i32 = math.scale_q16_min1(30, sc)
         local trail_x: i32 = st.native_w - lead_w
 
         // Recessed TabBar well + bottom hairline
@@ -5793,7 +5589,7 @@ _gfx_vec_render:
         blit.fill_rect(surf_dst, sx + lead_w - sep, ty, sep, th - sep, tc.hb_border)
         local p_fg: u32 = tc.tab_fg_dim
         if st.tab_hover == 20 then p_fg = tc.tab_fg end
-        local nt_sz: i32 = _gfx_scale_min1(14, sc)
+        local nt_sz: i32 = math.scale_q16_min1(14, sc)
         local ntib: IconBox
         ntib.x = sx + ((lead_w - nt_sz) >> 1)
         ntib.y = ty + ((th - nt_sz) >> 1)
@@ -5811,8 +5607,8 @@ _gfx_vec_render:
         // Tabs (seamless active tab merge: tab_act_bg == canvas_bg, NO bottom border!)
         local i: u32 = 0
         while i < st.tab_count do
-            local tx: i32 = _gfx_scale_q16(x0_pt + ((i as i32) * tw_pt), sc)
-            local tw: i32 = _gfx_scale_min1(tw_pt, sc)
+            local tx: i32 = math.scale_q16(x0_pt + ((i as i32) * tw_pt), sc)
+            local tw: i32 = math.scale_q16_min1(tw_pt, sc)
             if tx + tw > trail_x then tw = trail_x - tx end
             if tw <= 8 then break end
             local is_act: bool = (i == st.active_tab)
@@ -5829,19 +5625,19 @@ _gfx_vec_render:
             blit.fill_rect(surf_dst, tx + tw - sep, ty, sep, th - sep, tc.hb_border)
 
             // Inverted Pantheon anatomy: leading close/modified slot (x = tx + 5, 18x18 pt)
-            local slot_sz: i32 = _gfx_scale_min1(18, sc)
-            local slot_x: i32 = tx + _gfx_scale_q16(5, sc)
+            local slot_sz: i32 = math.scale_q16_min1(18, sc)
+            local slot_x: i32 = tx + math.scale_q16(5, sc)
             local slot_y: i32 = ty + ((th - slot_sz) >> 1)
             local close_hov: bool = (st.tab_hover == 11 + (i as u8))
             if st.tabs[i].modified ~= 0 and not close_hov then
                 // 6 pt Accent modified dot
-                local dot_sz: i32 = _gfx_scale_min1(6, sc)
+                local dot_sz: i32 = math.scale_q16_min1(6, sc)
                 local dbox: surf.RoundedBoxSpec
                 dbox.x = slot_x + ((slot_sz - dot_sz) >> 1)
                 dbox.y = slot_y + ((slot_sz - dot_sz) >> 1)
                 dbox.width = dot_sz; dbox.height = dot_sz; dbox.radius_px = dot_sz >> 1; dbox._pad = 0
                 dbox.fill_top = accent500; dbox.fill_bottom = accent500; dbox.border_color = 0; dbox.highlight_color = 0
-                _gfx_draw_rounded(surf_dst, &dbox)
+                surf.draw_rounded_box(surf_dst, &dbox)
             else
                 if close_hov then
                     local hbox: surf.RoundedBoxSpec
@@ -5849,11 +5645,11 @@ _gfx_vec_render:
                     hbox.radius_px = slot_sz >> 1; hbox._pad = 0
                     if tc.dark ~= 0 then hbox.fill_top = 0x20FFFFFF else hbox.fill_top = 0x16000000 end
                     hbox.fill_bottom = hbox.fill_top; hbox.border_color = 0; hbox.highlight_color = 0
-                    _gfx_draw_rounded(surf_dst, &hbox)
+                    surf.draw_rounded_box(surf_dst, &hbox)
                 end
                 local tc_fg: u32 = tc.tab_fg_dim
                 if close_hov or is_act then tc_fg = tc.tab_fg end
-                local tc_sz: i32 = _gfx_scale_min1(11, sc)
+                local tc_sz: i32 = math.scale_q16_min1(11, sc)
                 local tcib: IconBox
                 tcib.x = slot_x + ((slot_sz - tc_sz) >> 1)
                 tcib.y = slot_y + ((slot_sz - tc_sz) >> 1)
@@ -5870,20 +5666,20 @@ _gfx_vec_render:
             end
 
             // Trailing read-only emblem if locked
-            local ro_pad: i32 = _gfx_scale_q16(6, sc)
+            local ro_pad: i32 = math.scale_q16(6, sc)
             if st.tabs[i].read_only ~= 0 then
-                local ro_sz: i32 = _gfx_scale_min1(12, sc)
+                local ro_sz: i32 = math.scale_q16_min1(12, sc)
                 local roib: IconBox
-                roib.x = tx + tw - ro_sz - _gfx_scale_q16(6, sc)
+                roib.x = tx + tw - ro_sz - math.scale_q16(6, sc)
                 roib.y = ty + ((th - ro_sz) >> 1)
                 roib.size = ro_sz
                 roib.tint = tc.tab_fg_dim
                 draw_icon(surf_dst, res, "emblem-readonly-symbolic", 24, &roib)
-                ro_pad = ro_sz + _gfx_scale_q16(10, sc)
+                ro_pad = ro_sz + math.scale_q16(10, sc)
             end
 
             // Tab label
-            local lbl_x: i32 = slot_x + slot_sz + _gfx_scale_q16(4, sc)
+            local lbl_x: i32 = slot_x + slot_sz + math.scale_q16(4, sc)
             local lbl_w: i32 = (tx + tw - ro_pad) - lbl_x
             if lbl_w > 8 then
                 blit.set_clip(surf_dst, lbl_x, ty, lbl_x + lbl_w, ty + th)
@@ -5928,13 +5724,13 @@ _gfx_vec_render:
     function paint_confirm_banner(st: *const State, surf_dst: *blit.BlitSurface, res: *const RenderResources, tc: *const ThemeColors)
         if st.close_confirm_tab < 0 then return end
         local sc: u32 = st.scale_q16
-        local sx: i32 = _gfx_scale_q16(sidebar_cur_w_pt(st), sc)
+        local sx: i32 = math.scale_q16(sidebar_cur_w_pt(st), sc)
         local fy: i32 = st.header_h_px + st.tabbar_h_px
-        local fh: i32 = _gfx_scale_min1(BANNER_H_PT, sc)
-        local sep: i32 = _gfx_scale_min1(1, sc)
-        local rad4: i32 = _gfx_scale_min1(4, sc)
-        local accent500: u32 = _gfx_accent_shade(st.accent, color.SHADE_500 as u32)
-        local accent700: u32 = _gfx_accent_shade(st.accent, color.SHADE_700 as u32)
+        local fh: i32 = math.scale_q16_min1(BANNER_H_PT, sc)
+        local sep: i32 = math.scale_q16_min1(1, sc)
+        local rad4: i32 = math.scale_q16_min1(4, sc)
+        local accent500: u32 = color.accent_shade(st.accent, color.SHADE_500 as u32)
+        local accent700: u32 = color.accent_shade(st.accent, color.SHADE_700 as u32)
 
         local bg_col: u32 = 0xFFFFF8E1
         local fg_col: u32 = 0xFF3A2D00
@@ -5951,8 +5747,8 @@ _gfx_vec_render:
         mp = append_str(&msg[0], mp, 95, &tab.name[0], tab.name_len)
         mp = append_str(&msg[0], mp, 95, " before closing?", 16)
 
-        local msg_x: i32 = sx + _gfx_scale_q16(12, sc)
-        local btn_start_x: i32 = _gfx_scale_q16(st.log_w - 216, sc)
+        local msg_x: i32 = sx + math.scale_q16(12, sc)
+        local btn_start_x: i32 = math.scale_q16(st.log_w - 216, sc)
         local msg_w: i32 = btn_start_x - msg_x
         if msg_w > 16 then
             blit.set_clip(surf_dst, msg_x, fy, msg_x + msg_w, fy + fh)
@@ -5969,13 +5765,13 @@ _gfx_vec_render:
             blit.set_clip(surf_dst, 0, 0, st.native_w, st.native_h)
         end
 
-        local by: i32 = fy + _gfx_scale_q16(6, sc)
-        local bh: i32 = fh - _gfx_scale_q16(12, sc)
+        local by: i32 = fy + math.scale_q16(6, sc)
+        local bh: i32 = fh - math.scale_q16(12, sc)
         local bppem: u32 = ((11 * sc) + 512) >> 10
 
         // Discard button
-        local dx: i32 = _gfx_scale_q16(st.log_w - 208, sc)
-        local dw: i32 = _gfx_scale_min1(66, sc)
+        local dx: i32 = math.scale_q16(st.log_w - 208, sc)
+        local dw: i32 = math.scale_q16_min1(66, sc)
         local db: surf.RoundedBoxSpec
         db.x = dx
         db.y = by
@@ -5987,7 +5783,7 @@ _gfx_vec_render:
         db.fill_bottom = 0xFFC6262E
         db.border_color = 0xFFA10705
         db.highlight_color = 0x24FFFFFF
-        _gfx_draw_bordered(surf_dst, &db)
+        surf.draw_bordered_box(surf_dst, &db)
         local ls_d: LabelSpec
         ls_d.face = font.FACE_SANS_SEMIBOLD as u32
         ls_d.ppem_q6 = bppem
@@ -6000,8 +5796,8 @@ _gfx_vec_render:
         draw_label(surf_dst, res, &ls_d, "Discard", 7)
 
         // Cancel button
-        local cx: i32 = _gfx_scale_q16(st.log_w - 134, sc)
-        local cw: i32 = _gfx_scale_min1(60, sc)
+        local cx: i32 = math.scale_q16(st.log_w - 134, sc)
+        local cw: i32 = math.scale_q16_min1(60, sc)
         local cb: surf.RoundedBoxSpec
         cb.x = cx
         cb.y = by
@@ -6013,15 +5809,15 @@ _gfx_vec_render:
         cb.fill_bottom = tc.tab_in_bg
         cb.border_color = tc.hb_border
         cb.highlight_color = 0
-        _gfx_draw_bordered(surf_dst, &cb)
+        surf.draw_bordered_box(surf_dst, &cb)
         ls_d.x = cx
         ls_d.w = cw
         ls_d.fg = tc.hb_fg
         draw_label(surf_dst, res, &ls_d, "Cancel", 6)
 
         // Save button
-        local svx: i32 = _gfx_scale_q16(st.log_w - 66, sc)
-        local svw: i32 = _gfx_scale_min1(56, sc)
+        local svx: i32 = math.scale_q16(st.log_w - 66, sc)
+        local svw: i32 = math.scale_q16_min1(56, sc)
         local svb: surf.RoundedBoxSpec
         svb.x = svx
         svb.y = by
@@ -6033,7 +5829,7 @@ _gfx_vec_render:
         svb.fill_bottom = accent700
         svb.border_color = accent700
         svb.highlight_color = 0x28FFFFFF
-        _gfx_draw_bordered(surf_dst, &svb)
+        surf.draw_bordered_box(surf_dst, &svb)
         ls_d.x = svx
         ls_d.w = svw
         ls_d.fg = 0xFFFFFFFF
@@ -6043,19 +5839,19 @@ _gfx_vec_render:
     function paint_path_bar(st: *const State, surf_dst: *blit.BlitSurface, res: *const RenderResources, tc: *const ThemeColors)
         if st.path_bar_mode == 0 then return end
         local sc: u32 = st.scale_q16
-        local sx: i32 = _gfx_scale_q16(sidebar_cur_w_pt(st), sc)
-        local fy: i32 = st.header_h_px + _gfx_scale_q16(tabbar_cur_h_pt(st), sc)
-        local fh: i32 = _gfx_scale_min1(BANNER_H_PT, sc)
-        local sep: i32 = _gfx_scale_min1(1, sc)
-        local rad4: i32 = _gfx_scale_min1(4, sc)
-        local accent500: u32 = _gfx_accent_shade(st.accent, color.SHADE_500 as u32)
-        local accent700: u32 = _gfx_accent_shade(st.accent, color.SHADE_700 as u32)
+        local sx: i32 = math.scale_q16(sidebar_cur_w_pt(st), sc)
+        local fy: i32 = st.header_h_px + math.scale_q16(tabbar_cur_h_pt(st), sc)
+        local fh: i32 = math.scale_q16_min1(BANNER_H_PT, sc)
+        local sep: i32 = math.scale_q16_min1(1, sc)
+        local rad4: i32 = math.scale_q16_min1(4, sc)
+        local accent500: u32 = color.accent_shade(st.accent, color.SHADE_500 as u32)
+        local accent700: u32 = color.accent_shade(st.accent, color.SHADE_700 as u32)
 
         blit.fill_rect(surf_dst, sx, fy, st.native_w - sx, fh, tc.tab_bar_bg)
         blit.fill_rect(surf_dst, sx, fy + fh - sep, st.native_w - sx, sep, tc.hb_border)
 
-        local pad: i32 = _gfx_scale_q16(8, sc)
-        local lbl_w: i32 = _gfx_scale_min1(62, sc)
+        local pad: i32 = math.scale_q16(8, sc)
+        local lbl_w: i32 = math.scale_q16_min1(62, sc)
         local ls_l: LabelSpec
         ls_l.face = font.FACE_SANS_SEMIBOLD as u32
         ls_l.ppem_q6 = ((12 * sc) + 512) >> 10
@@ -6072,11 +5868,11 @@ _gfx_vec_render:
         end
 
         local in_x: i32 = sx + pad + lbl_w
-        local in_y: i32 = fy + _gfx_scale_q16(6, sc)
-        local in_h: i32 = fh - _gfx_scale_q16(12, sc)
-        local act_x: i32 = _gfx_scale_q16(st.log_w - 94, sc)
+        local in_y: i32 = fy + math.scale_q16(6, sc)
+        local in_h: i32 = fh - math.scale_q16(12, sc)
+        local act_x: i32 = math.scale_q16(st.log_w - 94, sc)
         local in_w: i32 = act_x - in_x - pad
-        if in_w < _gfx_scale_min1(80, sc) then in_w = _gfx_scale_min1(80, sc) end
+        if in_w < math.scale_q16_min1(80, sc) then in_w = math.scale_q16_min1(80, sc) end
 
         local ibox: surf.RoundedBoxSpec
         ibox.x = in_x
@@ -6089,10 +5885,10 @@ _gfx_vec_render:
         ibox.fill_bottom = tc.canvas_bg
         ibox.border_color = accent500
         ibox.highlight_color = 0
-        _gfx_draw_bordered(surf_dst, &ibox)
+        surf.draw_bordered_box(surf_dst, &ibox)
 
-        local tx: i32 = in_x + _gfx_scale_q16(8, sc)
-        local tw: i32 = in_w - _gfx_scale_q16(14, sc)
+        local tx: i32 = in_x + math.scale_q16(8, sc)
+        local tw: i32 = in_w - math.scale_q16(14, sc)
         local in_ppem: u32 = ((12 * sc) + 512) >> 10
         blit.set_clip(surf_dst, tx, in_y, tx + tw, in_y + in_h)
         local ls_in: LabelSpec
@@ -6127,13 +5923,13 @@ _gfx_vec_render:
                 cdp.flags = 0
                 cdp.cell_w = 0
                 cdp._pad = 0
-                local mw_q6: i32 = _gfx_measure_text(res.fonts, &cdp, &st.path_bar_buf[0], st.path_bar_len as u64)
+                local mw_q6: i32 = font.measure_text(res.fonts, &cdp, &st.path_bar_buf[0], st.path_bar_len as u64)
                 cdx = (mw_q6 + 63) >> 6
             end
-            local cw: i32 = _gfx_scale_min1(2, sc)
+            local cw: i32 = math.scale_q16_min1(2, sc)
             local cx: i32 = tx + cdx
             if cx > tx + tw - cw then cx = tx + tw - cw end
-            blit.fill_rect(surf_dst, cx, in_y + _gfx_scale_min1(3, sc), cw, in_h - _gfx_scale_min1(6, sc), accent500)
+            blit.fill_rect(surf_dst, cx, in_y + math.scale_q16_min1(3, sc), cw, in_h - math.scale_q16_min1(6, sc), accent500)
         end
 
         // Quick-open live tree match hint on the right side of the Open input box
@@ -6153,7 +5949,7 @@ _gfx_vec_render:
         blit.set_clip(surf_dst, 0, 0, st.native_w, st.native_h)
 
         // Action button (Open / Save)
-        local act_w: i32 = _gfx_scale_min1(56, sc)
+        local act_w: i32 = math.scale_q16_min1(56, sc)
         local ab: surf.RoundedBoxSpec
         ab.x = act_x
         ab.y = in_y
@@ -6165,7 +5961,7 @@ _gfx_vec_render:
         ab.fill_bottom = accent700
         ab.border_color = accent700
         ab.highlight_color = 0x28FFFFFF
-        _gfx_draw_bordered(surf_dst, &ab)
+        surf.draw_bordered_box(surf_dst, &ab)
         local ls_ab: LabelSpec
         ls_ab.face = font.FACE_SANS_SEMIBOLD as u32
         ls_ab.ppem_q6 = ((11 * sc) + 512) >> 10
@@ -6182,9 +5978,9 @@ _gfx_vec_render:
         end
 
         // Close button (`window-close-symbolic`)
-        local cl_x: i32 = _gfx_scale_q16(st.log_w - 30, sc)
-        local cl_w: i32 = _gfx_scale_min1(24, sc)
-        local ico_sz: i32 = _gfx_scale_min1(12, sc)
+        local cl_x: i32 = math.scale_q16(st.log_w - 30, sc)
+        local cl_w: i32 = math.scale_q16_min1(24, sc)
+        local ico_sz: i32 = math.scale_q16_min1(12, sc)
         local clib: IconBox
         clib.x = cl_x + ((cl_w - ico_sz) >> 1)
         clib.y = in_y + ((in_h - ico_sz) >> 1)
@@ -6202,25 +5998,25 @@ _gfx_vec_render:
         local fh_pt: i32 = find_bar_h_pt(st)
         if fh_pt <= 0 then return end
         local sc: u32 = st.scale_q16
-        local sx: i32 = _gfx_scale_q16(sidebar_cur_w_pt(st), sc)
+        local sx: i32 = math.scale_q16(sidebar_cur_w_pt(st), sc)
         local fy: i32 = st.header_h_px + st.tabbar_h_px
-        local fh: i32 = _gfx_scale_min1(fh_pt, sc)
-        local sep: i32 = _gfx_scale_min1(1, sc)
-        local accent500: u32 = _gfx_accent_shade(st.accent, color.SHADE_500 as u32)
-        local rad4: i32 = _gfx_scale_min1(4, sc)
+        local fh: i32 = math.scale_q16_min1(fh_pt, sc)
+        local sep: i32 = math.scale_q16_min1(1, sc)
+        local accent500: u32 = color.accent_shade(st.accent, color.SHADE_500 as u32)
+        local rad4: i32 = math.scale_q16_min1(4, sc)
 
         blit.fill_rect(surf_dst, sx, fy, st.native_w - sx, fh, tc.tab_bar_bg)
         blit.fill_rect(surf_dst, sx, fy + fh - sep, st.native_w - sx, sep, tc.hb_border)
 
-        local pad: i32 = _gfx_scale_q16(8, sc)
-        local row1_h: i32 = _gfx_scale_min1(24, sc)
-        local in_w: i32 = st.native_w - sx - _gfx_scale_q16(188, sc)
-        if in_w < _gfx_scale_min1(100, sc) then in_w = _gfx_scale_min1(100, sc) end
+        local pad: i32 = math.scale_q16(8, sc)
+        local row1_h: i32 = math.scale_q16_min1(24, sc)
+        local in_w: i32 = st.native_w - sx - math.scale_q16(188, sc)
+        if in_w < math.scale_q16_min1(100, sc) then in_w = math.scale_q16_min1(100, sc) end
 
         // Row 1: Find input + count + < > x
         local fbox: surf.RoundedBoxSpec
         fbox.x = sx + pad
-        fbox.y = fy + _gfx_scale_q16(5, sc)
+        fbox.y = fy + math.scale_q16(5, sc)
         fbox.width = in_w
         fbox.height = row1_h
         fbox.radius_px = rad4
@@ -6229,14 +6025,14 @@ _gfx_vec_render:
         fbox.fill_bottom = tc.canvas_bg
         if st.find_focus == 0 then fbox.border_color = accent500 else fbox.border_color = tc.hb_border end
         fbox.highlight_color = 0
-        _gfx_draw_bordered(surf_dst, &fbox)
+        surf.draw_bordered_box(surf_dst, &fbox)
 
         local ls_f: LabelSpec
         ls_f.face = font.FACE_SANS_REGULAR as u32
         ls_f.ppem_q6 = ((12 * sc) + 512) >> 10
-        ls_f.x = fbox.x + _gfx_scale_q16(8, sc)
+        ls_f.x = fbox.x + math.scale_q16(8, sc)
         ls_f.y = fbox.y
-        ls_f.w = in_w - _gfx_scale_q16(14, sc)
+        ls_f.w = in_w - math.scale_q16(14, sc)
         ls_f.h = row1_h
         ls_f.align = 0
         if st.find_len > 0 then
@@ -6254,17 +6050,17 @@ _gfx_vec_render:
             local ls_cnt: LabelSpec
             ls_cnt.face = font.FACE_SANS_REGULAR as u32
             ls_cnt.ppem_q6 = ((11 * sc) + 512) >> 10
-            ls_cnt.x = fbox.x + in_w + _gfx_scale_q16(8, sc)
+            ls_cnt.x = fbox.x + in_w + math.scale_q16(8, sc)
             ls_cnt.y = fbox.y
-            ls_cnt.w = _gfx_scale_min1(76, sc)
+            ls_cnt.w = math.scale_q16_min1(76, sc)
             ls_cnt.h = row1_h
             ls_cnt.fg = tc.tab_fg_dim
             ls_cnt.align = 0
             draw_label(surf_dst, res, &ls_cnt, &cb[0], cp as u64)
         end
 
-        local btn_w: i32 = _gfx_scale_min1(24, sc)
-        local ico_sz: i32 = _gfx_scale_min1(12, sc)
+        local btn_w: i32 = math.scale_q16_min1(24, sc)
+        local ico_sz: i32 = math.scale_q16_min1(12, sc)
         local ico_y: i32 = fbox.y + ((row1_h - ico_sz) >> 1)
         local ls_btn: LabelSpec
         ls_btn.face = font.FACE_SANS_SEMIBOLD as u32
@@ -6275,7 +6071,7 @@ _gfx_vec_render:
         ls_btn.fg = tc.hb_fg
         ls_btn.align = 1
 
-        local fb_prev_x: i32 = _gfx_scale_q16(st.log_w - 86, sc)
+        local fb_prev_x: i32 = math.scale_q16(st.log_w - 86, sc)
         local fbib: IconBox
         fbib.x = fb_prev_x + ((btn_w - ico_sz) >> 1)
         fbib.y = ico_y
@@ -6286,14 +6082,14 @@ _gfx_vec_render:
             draw_label(surf_dst, res, &ls_btn, "<", 1)
         end
 
-        local fb_next_x: i32 = _gfx_scale_q16(st.log_w - 58, sc)
+        local fb_next_x: i32 = math.scale_q16(st.log_w - 58, sc)
         fbib.x = fb_next_x + ((btn_w - ico_sz) >> 1)
         if not draw_icon(surf_dst, res, "go-next-symbolic", 16, &fbib) then
             ls_btn.x = fb_next_x
             draw_label(surf_dst, res, &ls_btn, ">", 1)
         end
 
-        local fb_cls_x: i32 = _gfx_scale_q16(st.log_w - 30, sc)
+        local fb_cls_x: i32 = math.scale_q16(st.log_w - 30, sc)
         fbib.x = fb_cls_x + ((btn_w - ico_sz) >> 1)
         if not draw_icon(surf_dst, res, "window-close-symbolic", 21, &fbib) then
             ls_btn.x = fb_cls_x
@@ -6302,7 +6098,7 @@ _gfx_vec_render:
 
         // Row 2: Replace input + Replace / All buttons
         if st.find_mode == 2 then
-            local ry2: i32 = fy + _gfx_scale_q16(36, sc)
+            local ry2: i32 = fy + math.scale_q16(36, sc)
             local rbox: surf.RoundedBoxSpec
             rbox.x = sx + pad
             rbox.y = ry2
@@ -6314,14 +6110,14 @@ _gfx_vec_render:
             rbox.fill_bottom = tc.canvas_bg
             if st.find_focus == 1 then rbox.border_color = accent500 else rbox.border_color = tc.hb_border end
             rbox.highlight_color = 0
-            _gfx_draw_bordered(surf_dst, &rbox)
+            surf.draw_bordered_box(surf_dst, &rbox)
 
             local ls_r: LabelSpec
             ls_r.face = font.FACE_SANS_REGULAR as u32
             ls_r.ppem_q6 = ((12 * sc) + 512) >> 10
-            ls_r.x = rbox.x + _gfx_scale_q16(8, sc)
+            ls_r.x = rbox.x + math.scale_q16(8, sc)
             ls_r.y = ry2
-            ls_r.w = in_w - _gfx_scale_q16(14, sc)
+            ls_r.w = in_w - math.scale_q16(14, sc)
             ls_r.h = row1_h
             ls_r.align = 0
             if st.replace_len > 0 then
@@ -6335,24 +6131,24 @@ _gfx_vec_render:
             local ls_rb: LabelSpec
             ls_rb.face = font.FACE_SANS_MEDIUM as u32
             ls_rb.ppem_q6 = ((11 * sc) + 512) >> 10
-            ls_rb.x = _gfx_scale_q16(st.log_w - 122, sc)
+            ls_rb.x = math.scale_q16(st.log_w - 122, sc)
             ls_rb.y = ry2
-            ls_rb.w = _gfx_scale_min1(60, sc)
+            ls_rb.w = math.scale_q16_min1(60, sc)
             ls_rb.h = row1_h
             ls_rb.fg = tc.hb_fg
             ls_rb.align = 1
             draw_label(surf_dst, res, &ls_rb, "Replace", 7)
 
-            ls_rb.x = _gfx_scale_q16(st.log_w - 58, sc)
-            ls_rb.w = _gfx_scale_min1(48, sc)
+            ls_rb.x = math.scale_q16(st.log_w - 58, sc)
+            ls_rb.w = math.scale_q16_min1(48, sc)
             draw_label(surf_dst, res, &ls_rb, "All", 3)
         end
     end
 
     function paint_welcome(st: *const State, surf_dst: *blit.BlitSurface, res: *const RenderResources, tc: *const ThemeColors)
         local sc: u32 = st.scale_q16
-        local sw: i32 = _gfx_scale_q16(sidebar_cur_w_pt(st), sc)
-        local top_px: i32 = _gfx_scale_q16(editor_top_pt(st), sc)
+        local sw: i32 = math.scale_q16(sidebar_cur_w_pt(st), sc)
+        local top_px: i32 = math.scale_q16(editor_top_pt(st), sc)
         local bh: i32 = st.native_h - top_px - st.status_h_px
         local cw: i32 = st.native_w - sw
         if bh <= 0 or cw <= 0 then return end
@@ -6366,44 +6162,44 @@ _gfx_vec_render:
         welcome_tile_geom(st, &tx_pt, &ty0_pt, &tw_pt)
 
         // Centered heading: "No Files Open" + subtitle
-        local head_y: i32 = _gfx_scale_q16(ty0_pt - 76, sc)
+        local head_y: i32 = math.scale_q16(ty0_pt - 76, sc)
         local ls: LabelSpec
         ls.face = font.FACE_SANS_SEMIBOLD as u32
         ls.ppem_q6 = ((24 * sc) + 512) >> 10
-        ls.x = sw + _gfx_scale_q16(16, sc)
+        ls.x = sw + math.scale_q16(16, sc)
         ls.y = head_y
-        ls.w = cw - _gfx_scale_q16(32, sc)
-        ls.h = _gfx_scale_min1(32, sc)
+        ls.w = cw - math.scale_q16(32, sc)
+        ls.h = math.scale_q16_min1(32, sc)
         ls.fg = tc.hb_fg
         ls.align = 1
         draw_label(surf_dst, res, &ls, "No Files Open", 13)
 
         ls.face = font.FACE_SANS_REGULAR as u32
         ls.ppem_q6 = ((14 * sc) + 512) >> 10
-        ls.y = head_y + _gfx_scale_min1(36, sc)
-        ls.h = _gfx_scale_min1(22, sc)
+        ls.y = head_y + math.scale_q16_min1(36, sc)
+        ls.h = math.scale_q16_min1(22, sc)
         ls.fg = tc.hb_sub_fg
         draw_label(surf_dst, res, &ls, "Open a file to begin editing.", 29)
 
         // 3 Action Tiles (New File, Open File, Browse Sidebar) with 48 pt GVEC icons
-        local tx: i32 = _gfx_scale_q16(tx_pt, sc)
-        local tw: i32 = _gfx_scale_min1(tw_pt, sc)
-        local th: i32 = _gfx_scale_min1(64, sc)
-        local ico_sz: i32 = _gfx_scale_min1(48, sc)
-        local rad6: i32 = _gfx_scale_min1(6, sc)
+        local tx: i32 = math.scale_q16(tx_pt, sc)
+        local tw: i32 = math.scale_q16_min1(tw_pt, sc)
+        local th: i32 = math.scale_q16_min1(64, sc)
+        local ico_sz: i32 = math.scale_q16_min1(48, sc)
+        local rad6: i32 = math.scale_q16_min1(6, sc)
         local i: i32 = 0
         while i < 3 do
-            local ty: i32 = _gfx_scale_q16(ty0_pt + (i * 70), sc)
+            local ty: i32 = math.scale_q16(ty0_pt + (i * 70), sc)
             if (i as i8) == st.welcome_hover then
                 local hbox: surf.RoundedBoxSpec
                 hbox.x = tx; hbox.y = ty; hbox.width = tw; hbox.height = th
                 hbox.radius_px = rad6; hbox._pad = 0
                 hbox.fill_top = tc.side_hov; hbox.fill_bottom = tc.side_hov
                 hbox.border_color = tc.side_sep; hbox.highlight_color = 0
-                _gfx_draw_bordered(surf_dst, &hbox)
+                surf.draw_bordered_box(surf_dst, &hbox)
             end
             local ib: IconBox
-            ib.x = tx + _gfx_scale_q16(14, sc)
+            ib.x = tx + math.scale_q16(14, sc)
             ib.y = ty + ((th - ico_sz) >> 1)
             ib.size = ico_sz
             ib.tint = tc.hb_fg
@@ -6421,17 +6217,17 @@ _gfx_vec_render:
                 end
             end
 
-            local lx_t: i32 = ib.x + ico_sz + _gfx_scale_q16(14, sc)
-            local lw_t: i32 = (tx + tw - _gfx_scale_q16(12, sc)) - lx_t
+            local lx_t: i32 = ib.x + ico_sz + math.scale_q16(14, sc)
+            local lw_t: i32 = (tx + tw - math.scale_q16(12, sc)) - lx_t
             local lt: LabelSpec
             lt.face = font.FACE_SANS_SEMIBOLD as u32
             lt.ppem_q6 = ((14 * sc) + 512) >> 10
-            lt.x = lx_t; lt.y = ty + _gfx_scale_q16(11, sc); lt.w = lw_t; lt.h = _gfx_scale_min1(22, sc)
+            lt.x = lx_t; lt.y = ty + math.scale_q16(11, sc); lt.w = lw_t; lt.h = math.scale_q16_min1(22, sc)
             lt.fg = tc.hb_fg; lt.align = 0
             local lsub: LabelSpec
             lsub.face = font.FACE_SANS_REGULAR as u32
             lsub.ppem_q6 = ((12 * sc) + 512) >> 10
-            lsub.x = lx_t; lsub.y = ty + _gfx_scale_q16(33, sc); lsub.w = lw_t; lsub.h = _gfx_scale_min1(20, sc)
+            lsub.x = lx_t; lsub.y = ty + math.scale_q16(33, sc); lsub.w = lw_t; lsub.h = math.scale_q16_min1(20, sc)
             lsub.fg = tc.hb_sub_fg; lsub.align = 0
             if i == 0 then
                 draw_label(surf_dst, res, &lt, "New File", 8)
@@ -6452,43 +6248,43 @@ _gfx_vec_render:
         local pw_pt: i32 = preview_cur_w_pt(st)
         if pw_pt <= 0 or st.tab_count == 0 then return end
         local sc: u32 = st.scale_q16
-        local pw: i32 = _gfx_scale_q16(pw_pt, sc)
+        local pw: i32 = math.scale_q16(pw_pt, sc)
         local px: i32 = st.native_w - pw
-        local py: i32 = _gfx_scale_q16(editor_top_pt(st), sc)
+        local py: i32 = math.scale_q16(editor_top_pt(st), sc)
         local ph: i32 = st.native_h - py - st.status_h_px
         if ph <= 40 then return end
-        local sep: i32 = _gfx_scale_min1(1, sc)
-        local accent500: u32 = _gfx_accent_shade(st.accent, color.SHADE_500 as u32)
+        local sep: i32 = math.scale_q16_min1(1, sc)
+        local accent500: u32 = color.accent_shade(st.accent, color.SHADE_500 as u32)
 
         blit.set_clip(surf_dst, px, py, st.native_w, py + ph)
         blit.fill_rect(surf_dst, px, py, sep, ph, tc.gutter_sep)
         blit.fill_rect(surf_dst, px + sep, py, pw - sep, ph, tc.side_bg)
 
         // 28 pt Mini-Header: "GVEC v1 PREVIEW" + 3-segment backdrop switcher [Checker | Light | Dark]
-        local hdr_h: i32 = _gfx_scale_min1(28, sc)
+        local hdr_h: i32 = math.scale_q16_min1(28, sc)
         blit.fill_rect(surf_dst, px + sep, py + hdr_h - sep, pw - sep, sep, tc.side_sep)
         local ls_ph: LabelSpec
         ls_ph.face = font.FACE_SANS_SEMIBOLD as u32
         ls_ph.ppem_q6 = ((10 * sc) + 512) >> 10
-        ls_ph.x = px + _gfx_scale_q16(10, sc)
+        ls_ph.x = px + math.scale_q16(10, sc)
         ls_ph.y = py
-        ls_ph.w = pw - _gfx_scale_q16(98, sc)
+        ls_ph.w = pw - math.scale_q16(98, sc)
         ls_ph.h = hdr_h
         ls_ph.fg = tc.side_dim
         ls_ph.align = 0
         draw_label(surf_dst, res, &ls_ph, "GVEC v1 PREVIEW", 15)
 
         // 3-segment backdrop toggle at x = log_w - 86 .. log_w - 8 (3 * 26 pt)
-        local seg_x0: i32 = _gfx_scale_q16(st.log_w - 86, sc)
-        local seg_y: i32 = py + _gfx_scale_q16(4, sc)
-        local seg_w: i32 = _gfx_scale_min1(26, sc)
-        local seg_h: i32 = _gfx_scale_min1(20, sc)
+        local seg_x0: i32 = math.scale_q16(st.log_w - 86, sc)
+        local seg_y: i32 = py + math.scale_q16(4, sc)
+        local seg_w: i32 = math.scale_q16_min1(26, sc)
+        local seg_h: i32 = math.scale_q16_min1(20, sc)
         local cap_box: surf.RoundedBoxSpec
         cap_box.x = seg_x0; cap_box.y = seg_y; cap_box.width = seg_w * 3; cap_box.height = seg_h
-        cap_box.radius_px = _gfx_scale_min1(4, sc); cap_box._pad = 0
+        cap_box.radius_px = math.scale_q16_min1(4, sc); cap_box._pad = 0
         cap_box.fill_top = tc.tab_bar_bg; cap_box.fill_bottom = tc.tab_bar_bg
         cap_box.border_color = tc.hb_border; cap_box.highlight_color = 0
-        _gfx_draw_bordered(surf_dst, &cap_box)
+        surf.draw_bordered_box(surf_dst, &cap_box)
 
         local bi: u8 = 0
         while bi < 3 do
@@ -6497,15 +6293,15 @@ _gfx_vec_render:
             if active_b then
                 local ab: surf.RoundedBoxSpec
                 ab.x = sx_i + 1; ab.y = seg_y + 1; ab.width = seg_w - 2; ab.height = seg_h - 2
-                ab.radius_px = _gfx_scale_min1(3, sc); ab._pad = 0
+                ab.radius_px = math.scale_q16_min1(3, sc); ab._pad = 0
                 ab.fill_top = accent500; ab.fill_bottom = accent500
                 ab.border_color = 0; ab.highlight_color = 0
-                _gfx_draw_rounded(surf_dst, &ab)
+                surf.draw_rounded_box(surf_dst, &ab)
             end
             local ico_fg: u32 = tc.side_fg
             if active_b then ico_fg = 0xFFFFFFFF end
             local ib: IconBox
-            local isz: i32 = _gfx_scale_min1(12, sc)
+            local isz: i32 = math.scale_q16_min1(12, sc)
             ib.x = sx_i + ((seg_w - isz) >> 1)
             ib.y = seg_y + ((seg_h - isz) >> 1)
             ib.size = isz
@@ -6532,15 +6328,15 @@ _gfx_vec_render:
         end
 
         // Square Preview Stage Card (capped at 480 px physical for 2 MiB scratch headroom!)
-        local foot_h: i32 = _gfx_scale_min1(28, sc)
-        local cap_h: i32 = _gfx_scale_min1(20, sc)
-        local avail_w: i32 = pw - _gfx_scale_q16(28, sc)
-        local avail_h: i32 = ph - hdr_h - foot_h - cap_h - _gfx_scale_q16(20, sc)
+        local foot_h: i32 = math.scale_q16_min1(28, sc)
+        local cap_h: i32 = math.scale_q16_min1(20, sc)
+        local avail_w: i32 = pw - math.scale_q16(28, sc)
+        local avail_h: i32 = ph - hdr_h - foot_h - cap_h - math.scale_q16(20, sc)
         local card_sz: i32 = avail_w
         if avail_h < card_sz then card_sz = avail_h end
-        local max_card: i32 = _gfx_scale_min1(240, sc)
+        local max_card: i32 = math.scale_q16_min1(240, sc)
         if max_card > 480 then max_card = 480 end
-        local min_card: i32 = _gfx_scale_min1(48, sc)
+        local min_card: i32 = math.scale_q16_min1(48, sc)
         if card_sz > max_card then card_sz = max_card end
         if card_sz < min_card then card_sz = min_card end
 
@@ -6556,7 +6352,7 @@ _gfx_vec_render:
             blit.fill_rect(surf_dst, cx, cy, card_sz, card_sz, 0xFF1E1E1E)
             tint_col = 0xFFF2F2F2
         else
-            local tile: i32 = _gfx_scale_min1(8, sc)
+            local tile: i32 = math.scale_q16_min1(8, sc)
             local ty: i32 = 0
             local row_parity: u32 = 0
             while ty < card_sz do
@@ -6600,7 +6396,7 @@ _gfx_vec_render:
             rspec.tint_argb = tint_col
             rspec.flags = 0
             rspec.out_diag = (&diag) as u64
-            err_code = _gfx_vec_render(surf_dst, &rspec)
+            err_code = vec.render(surf_dst, &rspec)
         end
 
         // Persist Spec 13 diagnostic into TabDoc for click-to-jump & editor gutter/underline!
@@ -6616,11 +6412,11 @@ _gfx_vec_render:
         // Crisp 1 px card border (Strawberry red on error)
         local cbox: surf.RoundedBoxSpec
         cbox.x = cx - 1; cbox.y = cy - 1; cbox.width = card_sz + 2; cbox.height = card_sz + 2
-        cbox.radius_px = _gfx_scale_min1(4, sc); cbox._pad = 0
+        cbox.radius_px = math.scale_q16_min1(4, sc); cbox._pad = 0
         cbox.fill_top = 0; cbox.fill_bottom = 0
         if err_code == 0 then cbox.border_color = tc.hb_border else cbox.border_color = tc.tok_error end
         cbox.highlight_color = 0
-        _gfx_draw_bordered(surf_dst, &cbox)
+        surf.draw_bordered_box(surf_dst, &cbox)
 
         // Canvas WxH caption (8 pt below card)
         if tab.gvec_canvas_w > 0 and tab.gvec_canvas_h > 0 then
@@ -6636,9 +6432,9 @@ _gfx_vec_render:
             local ls_cap: LabelSpec
             ls_cap.face = font.FACE_MONO_REGULAR as u32
             ls_cap.ppem_q6 = ((11 * sc) + 512) >> 10
-            ls_cap.x = px + _gfx_scale_q16(8, sc)
-            ls_cap.y = cy + card_sz + _gfx_scale_q16(6, sc)
-            ls_cap.w = pw - _gfx_scale_q16(16, sc)
+            ls_cap.x = px + math.scale_q16(8, sc)
+            ls_cap.y = cy + card_sz + math.scale_q16(6, sc)
+            ls_cap.w = pw - math.scale_q16(16, sc)
             ls_cap.h = cap_h
             ls_cap.fg = tc.side_dim
             ls_cap.align = 1
@@ -6686,20 +6482,20 @@ _gfx_vec_render:
             end
         end
 
-        local dot_sz: i32 = _gfx_scale_min1(8, sc)
+        local dot_sz: i32 = math.scale_q16_min1(8, sc)
         local dbox: surf.RoundedBoxSpec
-        dbox.x = px + _gfx_scale_q16(12, sc)
+        dbox.x = px + math.scale_q16(12, sc)
         dbox.y = fy + ((foot_h - dot_sz) >> 1)
         dbox.width = dot_sz; dbox.height = dot_sz; dbox.radius_px = dot_sz >> 1; dbox._pad = 0
         dbox.fill_top = dot_col; dbox.fill_bottom = dot_col; dbox.border_color = 0; dbox.highlight_color = 0
-        _gfx_draw_rounded(surf_dst, &dbox)
+        surf.draw_rounded_box(surf_dst, &dbox)
 
         local ls_d: LabelSpec
         if err_code ~= 0 then ls_d.face = font.FACE_SANS_SEMIBOLD as u32 else ls_d.face = font.FACE_SANS_REGULAR as u32 end
         ls_d.ppem_q6 = ((11 * sc) + 512) >> 10
-        ls_d.x = px + _gfx_scale_q16(26, sc)
+        ls_d.x = px + math.scale_q16(26, sc)
         ls_d.y = fy
-        ls_d.w = pw - _gfx_scale_q16(34, sc)
+        ls_d.w = pw - math.scale_q16(34, sc)
         ls_d.h = foot_h
         if err_code == 0 then ls_d.fg = tc.side_fg else ls_d.fg = tc.tok_error end
         ls_d.align = 0
@@ -6717,8 +6513,8 @@ _gfx_vec_render:
         local sc: u32 = st.scale_q16
         local sb_w_pt: i32 = 5
         if st.sb_dragging ~= 0 then sb_w_pt = 7 end
-        local sb_w: i32 = _gfx_scale_min1(sb_w_pt, sc)
-        local sb_x: i32 = ed_r - sb_w - _gfx_scale_min1(3, sc)
+        local sb_w: i32 = math.scale_q16_min1(sb_w_pt, sc)
+        local sb_x: i32 = ed_r - sb_w - math.scale_q16_min1(3, sc)
         local sb_col: u32 = 0x48000000
         if tc.dark ~= 0 then sb_col = 0x58FFFFFF end
         if st.sb_dragging ~= 0 then
@@ -6728,7 +6524,7 @@ _gfx_vec_render:
         sbox.x = sb_x; sbox.y = thumb_y; sbox.width = sb_w; sbox.height = thumb_h
         sbox.radius_px = sb_w >> 1; sbox._pad = 0
         sbox.fill_top = sb_col; sbox.fill_bottom = sb_col; sbox.border_color = 0; sbox.highlight_color = 0
-        _gfx_draw_rounded(surf_dst, &sbox)
+        surf.draw_rounded_box(surf_dst, &sbox)
     end
 
     // ========================================================================
@@ -6736,28 +6532,28 @@ _gfx_vec_render:
     // ========================================================================
 
     function paint_pop_frame(surf_dst: *blit.BlitSurface, tc: *const ThemeColors, sc: u32, br: *const BoxRect)
-        local rad6: i32 = _gfx_scale_min1(6, sc)
+        local rad6: i32 = math.scale_q16_min1(6, sc)
         local sh: effects.ShadowSpec
         sh.x = br.x; sh.y = br.y; sh.width = br.w; sh.height = br.h
         sh.corner_radius = rad6
-        sh.offset_y = _gfx_scale_min1(4, sc)
-        sh.spread = _gfx_scale_min1(12, sc)
+        sh.offset_y = math.scale_q16_min1(4, sc)
+        sh.spread = math.scale_q16_min1(12, sc)
         if tc.dark ~= 0 then sh.alpha = 110 else sh.alpha = 64 end
-        _gfx_draw_shadow(surf_dst, &sh)
+        effects.draw_elevation_shadow(surf_dst, &sh)
 
         local mbox: surf.RoundedBoxSpec
         mbox.x = br.x; mbox.y = br.y; mbox.width = br.w; mbox.height = br.h
         mbox.radius_px = rad6; mbox._pad = 0
         mbox.fill_top = tc.pop_bg; mbox.fill_bottom = tc.pop_bg
         mbox.border_color = tc.pop_border; mbox.highlight_color = 0x18FFFFFF
-        _gfx_draw_bordered(surf_dst, &mbox)
+        surf.draw_bordered_box(surf_dst, &mbox)
     end
 
     function paint_switch_pill(st: *const State, surf_dst: *blit.BlitSurface, tc: *const ThemeColors, x: i32, y: i32, on: bool)
         local sc: u32 = st.scale_q16
-        local accent500: u32 = _gfx_accent_shade(st.accent, color.SHADE_500 as u32)
-        local w: i32 = _gfx_scale_min1(34, sc)
-        local h: i32 = _gfx_scale_min1(18, sc)
+        local accent500: u32 = color.accent_shade(st.accent, color.SHADE_500 as u32)
+        local w: i32 = math.scale_q16_min1(34, sc)
+        local h: i32 = math.scale_q16_min1(18, sc)
         local b: surf.RoundedBoxSpec
         b.x = x; b.y = y; b.width = w; b.height = h; b.radius_px = h >> 1; b._pad = 0
         if on then
@@ -6767,42 +6563,42 @@ _gfx_vec_render:
             b.fill_bottom = b.fill_top; b.border_color = tc.pop_border
         end
         b.highlight_color = 0
-        _gfx_draw_bordered(surf_dst, &b)
-        local ksz: i32 = h - _gfx_scale_min1(4, sc)
-        local pad2: i32 = _gfx_scale_min1(2, sc)
+        surf.draw_bordered_box(surf_dst, &b)
+        local ksz: i32 = h - math.scale_q16_min1(4, sc)
+        local pad2: i32 = math.scale_q16_min1(2, sc)
         local k: surf.RoundedBoxSpec
         if on then k.x = x + w - ksz - pad2 else k.x = x + pad2 end
         k.y = y + pad2; k.width = ksz; k.height = ksz; k.radius_px = ksz >> 1; k._pad = 0
         k.fill_top = 0xFFFFFFFF; k.fill_bottom = 0xFFF2F2F2; k.border_color = 0; k.highlight_color = 0
-        _gfx_draw_rounded(surf_dst, &k)
+        surf.draw_rounded_box(surf_dst, &k)
     end
 
     function paint_settings_popover(st: *const State, surf_dst: *blit.BlitSurface, res: *const RenderResources, tc: *const ThemeColors)
         local sc: u32 = st.scale_q16
         local px_pt: i32 = st.log_w - SETTINGS_W_PT - 8
         local py_pt: i32 = HEADER_HEIGHT_PT + 4
-        local x: i32 = _gfx_scale_q16(px_pt, sc)
-        local y: i32 = _gfx_scale_q16(py_pt, sc)
-        local w: i32 = _gfx_scale_min1(SETTINGS_W_PT, sc)
-        local h: i32 = _gfx_scale_min1(SETTINGS_H_PT, sc)
-        local accent500: u32 = _gfx_accent_shade(st.accent, color.SHADE_500 as u32)
-        local rad4: i32 = _gfx_scale_min1(4, sc)
-        local sep_h: i32 = _gfx_scale_min1(1, sc)
+        local x: i32 = math.scale_q16(px_pt, sc)
+        local y: i32 = math.scale_q16(py_pt, sc)
+        local w: i32 = math.scale_q16_min1(SETTINGS_W_PT, sc)
+        local h: i32 = math.scale_q16_min1(SETTINGS_H_PT, sc)
+        local accent500: u32 = color.accent_shade(st.accent, color.SHADE_500 as u32)
+        local rad4: i32 = math.scale_q16_min1(4, sc)
+        local sep_h: i32 = math.scale_q16_min1(1, sc)
 
         local fr: BoxRect
         fr.x = x; fr.y = y; fr.w = w; fr.h = h; fr.rad = 0
         paint_pop_frame(surf_dst, tc, sc, &fr)
 
         // Row 1: Zoom linked 3-segment capsule [ - | 100% | + ]
-        local zx: i32 = _gfx_scale_q16(px_pt + 12, sc)
-        local zy: i32 = _gfx_scale_q16(py_pt + 12, sc)
-        local zw: i32 = _gfx_scale_min1(SETTINGS_W_PT - 24, sc)
-        local zh: i32 = _gfx_scale_min1(28, sc)
-        local seg_w: i32 = _gfx_div_u64(zw as u64, 3) as i32
+        local zx: i32 = math.scale_q16(px_pt + 12, sc)
+        local zy: i32 = math.scale_q16(py_pt + 12, sc)
+        local zw: i32 = math.scale_q16_min1(SETTINGS_W_PT - 24, sc)
+        local zh: i32 = math.scale_q16_min1(28, sc)
+        local seg_w: i32 = math.divide_unsigned_64(zw as u64, 3) as i32
         local zb: surf.RoundedBoxSpec
         zb.x = zx; zb.y = zy; zb.width = zw; zb.height = zh; zb.radius_px = rad4; zb._pad = 0
         zb.fill_top = tc.side_bg; zb.fill_bottom = tc.tab_bar_bg; zb.border_color = tc.pop_border; zb.highlight_color = 0
-        _gfx_draw_bordered(surf_dst, &zb)
+        surf.draw_bordered_box(surf_dst, &zb)
         if st.popover_hover >= 0 and st.popover_hover <= 2 then
             blit.blend_straight_rect(surf_dst, zx + ((st.popover_hover as i32) * seg_w), zy, seg_w, zh, tc.side_hov)
         end
@@ -6825,31 +6621,31 @@ _gfx_vec_render:
 
         // Row 2: Follow System Style switch
         local ppem12: u32 = ((12 * sc) + 512) >> 10
-        local sw_x: i32 = x + w - _gfx_scale_min1(46, sc)
+        local sw_x: i32 = x + w - math.scale_q16_min1(46, sc)
         local row_lbl: LabelSpec
         row_lbl.face = font.FACE_SANS_REGULAR as u32
         row_lbl.ppem_q6 = ppem12
-        row_lbl.x = _gfx_scale_q16(px_pt + 12, sc)
-        row_lbl.w = w - _gfx_scale_q16(66, sc)
-        row_lbl.h = _gfx_scale_min1(28, sc)
+        row_lbl.x = math.scale_q16(px_pt + 12, sc)
+        row_lbl.w = w - math.scale_q16(66, sc)
+        row_lbl.h = math.scale_q16_min1(28, sc)
         row_lbl.fg = tc.hb_fg
         row_lbl.align = 0
 
-        local r2_y: i32 = _gfx_scale_q16(py_pt + 50, sc)
+        local r2_y: i32 = math.scale_q16(py_pt + 50, sc)
         if st.popover_hover == 3 then
-            blit.blend_straight_rect(surf_dst, x + _gfx_scale_q16(6, sc), r2_y, w - _gfx_scale_q16(12, sc), row_lbl.h, tc.side_hov)
+            blit.blend_straight_rect(surf_dst, x + math.scale_q16(6, sc), r2_y, w - math.scale_q16(12, sc), row_lbl.h, tc.side_hov)
         end
         row_lbl.y = r2_y
         draw_label(surf_dst, res, &row_lbl, "Follow System Style", 19)
-        paint_switch_pill(st, surf_dst, tc, sw_x, r2_y + _gfx_scale_q16(5, sc), st.follow_system_style ~= 0)
+        paint_switch_pill(st, surf_dst, tc, sw_x, r2_y + math.scale_q16(5, sc), st.follow_system_style ~= 0)
 
         // Row 3: 4 Circular Color Scheme Swatches (elementary Light, Solarized Light, elementary Dark, Solarized Dark)
-        local sw_sz: i32 = _gfx_scale_min1(24, sc)
-        local dot_sz: i32 = _gfx_scale_min1(8, sc)
-        local sw_y: i32 = _gfx_scale_q16(py_pt + 87, sc)
+        local sw_sz: i32 = math.scale_q16_min1(24, sc)
+        local dot_sz: i32 = math.scale_q16_min1(8, sc)
+        local sw_y: i32 = math.scale_q16(py_pt + 87, sc)
         local si: u32 = 0
         while si < 4 do
-            local sx_i: i32 = _gfx_scale_q16(px_pt + 34 + ((si as i32) * 50), sc)
+            local sx_i: i32 = math.scale_q16(px_pt + 34 + ((si as i32) * 50), sc)
             local bg_c: u32 = 0xFFF7EFE1
             local fg_c: u32 = 0xFF555761
             if si == 1 then bg_c = 0xFFFDF6E3; fg_c = 0xFF657B83
@@ -6859,66 +6655,66 @@ _gfx_vec_render:
             local is_act_s: bool = (tc.scheme_id == si)
             if is_act_s then
                 local ring: surf.RoundedBoxSpec
-                local pad2: i32 = _gfx_scale_min1(2, sc)
+                local pad2: i32 = math.scale_q16_min1(2, sc)
                 ring.x = sx_i - pad2; ring.y = sw_y - pad2
                 ring.width = sw_sz + (pad2 * 2); ring.height = sw_sz + (pad2 * 2)
                 ring.radius_px = (sw_sz + (pad2 * 2)) >> 1; ring._pad = 0
                 ring.fill_top = accent500; ring.fill_bottom = accent500
                 ring.border_color = 0; ring.highlight_color = 0
-                _gfx_draw_rounded(surf_dst, &ring)
+                surf.draw_rounded_box(surf_dst, &ring)
             end
             local circ: surf.RoundedBoxSpec
             circ.x = sx_i; circ.y = sw_y; circ.width = sw_sz; circ.height = sw_sz
             circ.radius_px = sw_sz >> 1; circ._pad = 0
             circ.fill_top = bg_c; circ.fill_bottom = bg_c
             circ.border_color = tc.pop_border; circ.highlight_color = 0
-            _gfx_draw_bordered(surf_dst, &circ)
+            surf.draw_bordered_box(surf_dst, &circ)
 
             local cdot: surf.RoundedBoxSpec
             cdot.x = sx_i + ((sw_sz - dot_sz) >> 1)
             cdot.y = sw_y + ((sw_sz - dot_sz) >> 1)
             cdot.width = dot_sz; cdot.height = dot_sz; cdot.radius_px = dot_sz >> 1; cdot._pad = 0
             cdot.fill_top = fg_c; cdot.fill_bottom = fg_c; cdot.border_color = 0; cdot.highlight_color = 0
-            _gfx_draw_rounded(surf_dst, &cdot)
+            surf.draw_rounded_box(surf_dst, &cdot)
             si += 1
         end
 
         // Separator 1
-        blit.fill_rect(surf_dst, x + _gfx_scale_q16(10, sc), _gfx_scale_q16(py_pt + 122, sc), w - _gfx_scale_q16(20, sc), sep_h, tc.pop_border)
+        blit.fill_rect(surf_dst, x + math.scale_q16(10, sc), math.scale_q16(py_pt + 122, sc), w - math.scale_q16(20, sc), sep_h, tc.pop_border)
 
         // Row 4: Show Line Width Guide (80)
-        local r4_y: i32 = _gfx_scale_q16(py_pt + 128, sc)
+        local r4_y: i32 = math.scale_q16(py_pt + 128, sc)
         if st.popover_hover == 8 then
-            blit.blend_straight_rect(surf_dst, x + _gfx_scale_q16(6, sc), r4_y, w - _gfx_scale_q16(12, sc), row_lbl.h, tc.side_hov)
+            blit.blend_straight_rect(surf_dst, x + math.scale_q16(6, sc), r4_y, w - math.scale_q16(12, sc), row_lbl.h, tc.side_hov)
         end
         row_lbl.y = r4_y
         draw_label(surf_dst, res, &row_lbl, "Line Width Guide (80)", 21)
-        paint_switch_pill(st, surf_dst, tc, sw_x, r4_y + _gfx_scale_q16(5, sc), st.show_margin_80 ~= 0)
+        paint_switch_pill(st, surf_dst, tc, sw_x, r4_y + math.scale_q16(5, sc), st.show_margin_80 ~= 0)
 
         // Row 5: Smart Cut/Copy Lines
-        local r5_y: i32 = _gfx_scale_q16(py_pt + 158, sc)
+        local r5_y: i32 = math.scale_q16(py_pt + 158, sc)
         if st.popover_hover == 9 then
-            blit.blend_straight_rect(surf_dst, x + _gfx_scale_q16(6, sc), r5_y, w - _gfx_scale_q16(12, sc), row_lbl.h, tc.side_hov)
+            blit.blend_straight_rect(surf_dst, x + math.scale_q16(6, sc), r5_y, w - math.scale_q16(12, sc), row_lbl.h, tc.side_hov)
         end
         row_lbl.y = r5_y
         draw_label(surf_dst, res, &row_lbl, "Smart Cut/Copy Lines", 20)
-        paint_switch_pill(st, surf_dst, tc, sw_x, r5_y + _gfx_scale_q16(5, sc), st.smart_cut_copy ~= 0)
+        paint_switch_pill(st, surf_dst, tc, sw_x, r5_y + math.scale_q16(5, sc), st.smart_cut_copy ~= 0)
 
         // Separator 2
-        blit.fill_rect(surf_dst, x + _gfx_scale_q16(10, sc), _gfx_scale_q16(py_pt + 192, sc), w - _gfx_scale_q16(20, sc), sep_h, tc.pop_border)
+        blit.fill_rect(surf_dst, x + math.scale_q16(10, sc), math.scale_q16(py_pt + 192, sc), w - math.scale_q16(20, sc), sep_h, tc.pop_border)
 
         // Row 6 & 7: Save As... / Reload File
-        local act_h: i32 = _gfx_scale_min1(26, sc)
-        local r6_y: i32 = _gfx_scale_q16(py_pt + 198, sc)
-        local r7_y: i32 = _gfx_scale_q16(py_pt + 226, sc)
+        local act_h: i32 = math.scale_q16_min1(26, sc)
+        local r6_y: i32 = math.scale_q16(py_pt + 198, sc)
+        local r7_y: i32 = math.scale_q16(py_pt + 226, sc)
         local ls_r: LabelSpec
         ls_r.face = font.FACE_SANS_REGULAR as u32
         ls_r.ppem_q6 = ((10 * sc) + 512) >> 10
-        ls_r.x = row_lbl.x; ls_r.w = w - _gfx_scale_q16(24, sc); ls_r.h = act_h; ls_r.align = 2
+        ls_r.x = row_lbl.x; ls_r.w = w - math.scale_q16(24, sc); ls_r.h = act_h; ls_r.align = 2
         row_lbl.h = act_h
 
         if st.popover_hover == 10 then
-            blit.blend_straight_rect(surf_dst, x + _gfx_scale_q16(6, sc), r6_y, w - _gfx_scale_q16(12, sc), act_h, tc.side_hov)
+            blit.blend_straight_rect(surf_dst, x + math.scale_q16(6, sc), r6_y, w - math.scale_q16(12, sc), act_h, tc.side_hov)
         end
         row_lbl.y = r6_y; ls_r.y = r6_y
         if st.tab_count > 0 then row_lbl.fg = tc.hb_fg else row_lbl.fg = tc.tab_fg_dim end
@@ -6927,7 +6723,7 @@ _gfx_vec_render:
         draw_label(surf_dst, res, &ls_r, "Ctrl+Shift+S", 12)
 
         if st.popover_hover == 11 then
-            blit.blend_straight_rect(surf_dst, x + _gfx_scale_q16(6, sc), r7_y, w - _gfx_scale_q16(12, sc), act_h, tc.side_hov)
+            blit.blend_straight_rect(surf_dst, x + math.scale_q16(6, sc), r7_y, w - math.scale_q16(12, sc), act_h, tc.side_hov)
         end
         row_lbl.y = r7_y; ls_r.y = r7_y
         draw_label(surf_dst, res, &row_lbl, "Reload File", 11)
@@ -6941,13 +6737,13 @@ _gfx_vec_render:
         local ph_pt: i32 = 0
         local rows: u32 = 0
         closed_pop_geom(st, &px_pt, &py_pt, &ph_pt, &rows)
-        local x: i32 = _gfx_scale_q16(px_pt, sc)
-        local y: i32 = _gfx_scale_q16(py_pt, sc)
-        local w: i32 = _gfx_scale_min1(CLOSED_W_PT, sc)
-        local h: i32 = _gfx_scale_min1(ph_pt, sc)
-        local pad: i32 = _gfx_scale_q16(6, sc)
-        local row_h: i32 = _gfx_scale_min1(26, sc)
-        local accent500: u32 = _gfx_accent_shade(st.accent, color.SHADE_500 as u32)
+        local x: i32 = math.scale_q16(px_pt, sc)
+        local y: i32 = math.scale_q16(py_pt, sc)
+        local w: i32 = math.scale_q16_min1(CLOSED_W_PT, sc)
+        local h: i32 = math.scale_q16_min1(ph_pt, sc)
+        local pad: i32 = math.scale_q16(6, sc)
+        local row_h: i32 = math.scale_q16_min1(26, sc)
+        local accent500: u32 = color.accent_shade(st.accent, color.SHADE_500 as u32)
 
         local fr: BoxRect
         fr.x = x; fr.y = y; fr.w = w; fr.h = h; fr.rad = 0
@@ -6955,8 +6751,8 @@ _gfx_vec_render:
         local ls: LabelSpec
         ls.face = font.FACE_SANS_REGULAR as u32
         ls.ppem_q6 = ((12 * sc) + 512) >> 10
-        ls.x = x + pad + _gfx_scale_q16(8, sc)
-        ls.w = w - (pad * 2) - _gfx_scale_q16(16, sc)
+        ls.x = x + pad + math.scale_q16(8, sc)
+        ls.w = w - (pad * 2) - math.scale_q16(16, sc)
         ls.h = row_h
         ls.align = 0
 
@@ -6973,9 +6769,9 @@ _gfx_vec_render:
             if hov then
                 local hb: surf.RoundedBoxSpec
                 hb.x = x + pad; hb.y = ry; hb.width = w - (pad * 2); hb.height = row_h
-                hb.radius_px = _gfx_scale_min1(4, sc); hb._pad = 0
+                hb.radius_px = math.scale_q16_min1(4, sc); hb._pad = 0
                 hb.fill_top = accent500; hb.fill_bottom = accent500; hb.border_color = 0; hb.highlight_color = 0
-                _gfx_draw_rounded(surf_dst, &hb)
+                surf.draw_rounded_box(surf_dst, &hb)
             end
             ls.y = ry
             if hov then ls.fg = 0xFFFFFFFF else ls.fg = tc.hb_fg end
@@ -6990,13 +6786,13 @@ _gfx_vec_render:
         local sc: u32 = st.scale_q16
         local px_pt: i32 = 8
         local py_pt: i32 = st.log_h - STATUS_HEIGHT_PT - GOTO_H_PT - 4
-        local x: i32 = _gfx_scale_q16(px_pt, sc)
-        local y: i32 = _gfx_scale_q16(py_pt, sc)
-        local w: i32 = _gfx_scale_min1(GOTO_W_PT, sc)
-        local h: i32 = _gfx_scale_min1(GOTO_H_PT, sc)
-        local rad4: i32 = _gfx_scale_min1(4, sc)
-        local accent500: u32 = _gfx_accent_shade(st.accent, color.SHADE_500 as u32)
-        local accent700: u32 = _gfx_accent_shade(st.accent, color.SHADE_700 as u32)
+        local x: i32 = math.scale_q16(px_pt, sc)
+        local y: i32 = math.scale_q16(py_pt, sc)
+        local w: i32 = math.scale_q16_min1(GOTO_W_PT, sc)
+        local h: i32 = math.scale_q16_min1(GOTO_H_PT, sc)
+        local rad4: i32 = math.scale_q16_min1(4, sc)
+        local accent500: u32 = color.accent_shade(st.accent, color.SHADE_500 as u32)
+        local accent700: u32 = color.accent_shade(st.accent, color.SHADE_700 as u32)
 
         local fr: BoxRect
         fr.x = x; fr.y = y; fr.w = w; fr.h = h; fr.rad = 0
@@ -7005,27 +6801,27 @@ _gfx_vec_render:
         local ls: LabelSpec
         ls.face = font.FACE_SANS_SEMIBOLD as u32
         ls.ppem_q6 = ((11 * sc) + 512) >> 10
-        ls.x = x + _gfx_scale_q16(10, sc)
-        ls.y = y; ls.w = _gfx_scale_min1(46, sc); ls.h = h
+        ls.x = x + math.scale_q16(10, sc)
+        ls.y = y; ls.w = math.scale_q16_min1(46, sc); ls.h = h
         ls.fg = tc.hb_fg; ls.align = 0
         draw_label(surf_dst, res, &ls, "Go To:", 6)
 
-        local in_x: i32 = x + _gfx_scale_q16(54, sc)
-        local in_y: i32 = y + _gfx_scale_q16(9, sc)
-        local in_w: i32 = _gfx_scale_min1(88, sc)
-        local in_h: i32 = h - _gfx_scale_q16(18, sc)
+        local in_x: i32 = x + math.scale_q16(54, sc)
+        local in_y: i32 = y + math.scale_q16(9, sc)
+        local in_w: i32 = math.scale_q16_min1(88, sc)
+        local in_h: i32 = h - math.scale_q16(18, sc)
         local ib: surf.RoundedBoxSpec
         ib.x = in_x; ib.y = in_y; ib.width = in_w; ib.height = in_h
         ib.radius_px = rad4; ib._pad = 0
         ib.fill_top = tc.canvas_bg; ib.fill_bottom = tc.canvas_bg
         ib.border_color = accent500; ib.highlight_color = 0
-        _gfx_draw_bordered(surf_dst, &ib)
+        surf.draw_bordered_box(surf_dst, &ib)
 
         local l_in: LabelSpec
         l_in.face = font.FACE_MONO_REGULAR as u32
         l_in.ppem_q6 = ((12 * sc) + 512) >> 10
-        l_in.x = in_x + _gfx_scale_q16(6, sc); l_in.y = in_y
-        l_in.w = in_w - _gfx_scale_q16(10, sc); l_in.h = in_h
+        l_in.x = in_x + math.scale_q16(6, sc); l_in.y = in_y
+        l_in.w = in_w - math.scale_q16(10, sc); l_in.h = in_h
         l_in.align = 0
         if st.goto_len > 0 then
             l_in.fg = tc.canvas_fg
@@ -7036,14 +6832,14 @@ _gfx_vec_render:
         end
 
         // Go button
-        local bx: i32 = _gfx_scale_q16(px_pt + 148, sc)
-        local bw: i32 = _gfx_scale_min1(40, sc)
+        local bx: i32 = math.scale_q16(px_pt + 148, sc)
+        local bw: i32 = math.scale_q16_min1(40, sc)
         local gb: surf.RoundedBoxSpec
         gb.x = bx; gb.y = in_y; gb.width = bw; gb.height = in_h
         gb.radius_px = rad4; gb._pad = 0
         gb.fill_top = accent500; gb.fill_bottom = accent700
         gb.border_color = accent700; gb.highlight_color = 0x20FFFFFF
-        _gfx_draw_bordered(surf_dst, &gb)
+        surf.draw_bordered_box(surf_dst, &gb)
         ls.x = bx; ls.y = in_y; ls.w = bw; ls.h = in_h; ls.fg = 0xFFFFFFFF; ls.align = 1
         draw_label(surf_dst, res, &ls, "Go", 2)
     end
@@ -7059,14 +6855,14 @@ _gfx_vec_render:
         if px_pt + INDENT_W_PT > st.log_w - 6 then px_pt = st.log_w - INDENT_W_PT - 6 end
         local ph_pt: i32 = 125
         local py_pt: i32 = st.log_h - STATUS_HEIGHT_PT - ph_pt - 4
-        local x: i32 = _gfx_scale_q16(px_pt, sc)
-        local y: i32 = _gfx_scale_q16(py_pt, sc)
-        local w: i32 = _gfx_scale_min1(INDENT_W_PT, sc)
-        local h: i32 = _gfx_scale_min1(ph_pt, sc)
-        local pad: i32 = _gfx_scale_q16(6, sc)
-        local row_h: i32 = _gfx_scale_min1(26, sc)
-        local sep_h: i32 = _gfx_scale_min1(9, sc)
-        local accent500: u32 = _gfx_accent_shade(st.accent, color.SHADE_500 as u32)
+        local x: i32 = math.scale_q16(px_pt, sc)
+        local y: i32 = math.scale_q16(py_pt, sc)
+        local w: i32 = math.scale_q16_min1(INDENT_W_PT, sc)
+        local h: i32 = math.scale_q16_min1(ph_pt, sc)
+        local pad: i32 = math.scale_q16(6, sc)
+        local row_h: i32 = math.scale_q16_min1(26, sc)
+        local sep_h: i32 = math.scale_q16_min1(9, sc)
+        local accent500: u32 = color.accent_shade(st.accent, color.SHADE_500 as u32)
 
         local fr: BoxRect
         fr.x = x; fr.y = y; fr.w = w; fr.h = h; fr.rad = 0
@@ -7075,8 +6871,8 @@ _gfx_vec_render:
         local ls: LabelSpec
         ls.face = font.FACE_SANS_REGULAR as u32
         ls.ppem_q6 = ((12 * sc) + 512) >> 10
-        ls.x = x + pad + _gfx_scale_q16(8, sc)
-        ls.w = w - (pad * 2) - _gfx_scale_q16(48, sc)
+        ls.x = x + pad + math.scale_q16(8, sc)
+        ls.w = w - (pad * 2) - math.scale_q16(48, sc)
         ls.h = row_h; ls.fg = tc.hb_fg; ls.align = 0
 
         // Row 0: Insert Spaces switch
@@ -7086,13 +6882,13 @@ _gfx_vec_render:
         end
         ls.y = r0_y
         draw_label(surf_dst, res, &ls, "Insert Spaces", 13)
-        paint_switch_pill(st, surf_dst, tc, x + w - _gfx_scale_min1(44, sc), r0_y + _gfx_scale_q16(4, sc), tab.indent_spaces ~= 0)
+        paint_switch_pill(st, surf_dst, tc, x + w - math.scale_q16_min1(44, sc), r0_y + math.scale_q16(4, sc), tab.indent_spaces ~= 0)
 
         // Separator
-        blit.fill_rect(surf_dst, x + _gfx_scale_q16(10, sc), r0_y + row_h + (sep_h >> 1), w - _gfx_scale_q16(20, sc), _gfx_scale_min1(1, sc), tc.pop_border)
+        blit.fill_rect(surf_dst, x + math.scale_q16(10, sc), r0_y + row_h + (sep_h >> 1), w - math.scale_q16(20, sc), math.scale_q16_min1(1, sc), tc.pop_border)
 
         // Width rows: 2, 4, 8
-        ls.w = w - (pad * 2) - _gfx_scale_q16(16, sc)
+        ls.w = w - (pad * 2) - math.scale_q16(16, sc)
         local wi: i8 = 1
         while wi <= 3 do
             local ry: i32 = r0_y + row_h + sep_h + (((wi - 1) as i32) * row_h)
@@ -7102,9 +6898,9 @@ _gfx_vec_render:
             if hov then
                 local hb: surf.RoundedBoxSpec
                 hb.x = x + pad; hb.y = ry; hb.width = w - (pad * 2); hb.height = row_h
-                hb.radius_px = _gfx_scale_min1(4, sc); hb._pad = 0
+                hb.radius_px = math.scale_q16_min1(4, sc); hb._pad = 0
                 hb.fill_top = accent500; hb.fill_bottom = accent500; hb.border_color = 0; hb.highlight_color = 0
-                _gfx_draw_rounded(surf_dst, &hb)
+                surf.draw_rounded_box(surf_dst, &hb)
             end
             ls.y = ry
             if hov then ls.fg = 0xFFFFFFFF else ls.fg = tc.hb_fg end
@@ -7127,13 +6923,13 @@ _gfx_vec_render:
         if px_pt + LANG_W_PT > st.log_w - 6 then px_pt = st.log_w - LANG_W_PT - 6 end
         local ph_pt: i32 = 12 + (8 * 26)
         local py_pt: i32 = st.log_h - STATUS_HEIGHT_PT - ph_pt - 4
-        local x: i32 = _gfx_scale_q16(px_pt, sc)
-        local y: i32 = _gfx_scale_q16(py_pt, sc)
-        local w: i32 = _gfx_scale_min1(LANG_W_PT, sc)
-        local h: i32 = _gfx_scale_min1(ph_pt, sc)
-        local pad: i32 = _gfx_scale_q16(6, sc)
-        local row_h: i32 = _gfx_scale_min1(26, sc)
-        local accent500: u32 = _gfx_accent_shade(st.accent, color.SHADE_500 as u32)
+        local x: i32 = math.scale_q16(px_pt, sc)
+        local y: i32 = math.scale_q16(py_pt, sc)
+        local w: i32 = math.scale_q16_min1(LANG_W_PT, sc)
+        local h: i32 = math.scale_q16_min1(ph_pt, sc)
+        local pad: i32 = math.scale_q16(6, sc)
+        local row_h: i32 = math.scale_q16_min1(26, sc)
+        local accent500: u32 = color.accent_shade(st.accent, color.SHADE_500 as u32)
 
         local fr: BoxRect
         fr.x = x; fr.y = y; fr.w = w; fr.h = h; fr.rad = 0
@@ -7141,8 +6937,8 @@ _gfx_vec_render:
 
         local ls: LabelSpec
         ls.ppem_q6 = ((12 * sc) + 512) >> 10
-        ls.x = x + pad + _gfx_scale_q16(20, sc)
-        ls.w = w - (pad * 2) - _gfx_scale_q16(24, sc)
+        ls.x = x + pad + math.scale_q16(20, sc)
+        ls.w = w - (pad * 2) - math.scale_q16(24, sc)
         ls.h = row_h; ls.align = 0
 
         local li: u32 = 0
@@ -7153,19 +6949,19 @@ _gfx_vec_render:
             if hov then
                 local hb: surf.RoundedBoxSpec
                 hb.x = x + pad; hb.y = ry; hb.width = w - (pad * 2); hb.height = row_h
-                hb.radius_px = _gfx_scale_min1(4, sc); hb._pad = 0
+                hb.radius_px = math.scale_q16_min1(4, sc); hb._pad = 0
                 hb.fill_top = accent500; hb.fill_bottom = accent500; hb.border_color = 0; hb.highlight_color = 0
-                _gfx_draw_rounded(surf_dst, &hb)
+                surf.draw_rounded_box(surf_dst, &hb)
             end
             if is_cur then
-                local dsz: i32 = _gfx_scale_min1(6, sc)
+                local dsz: i32 = math.scale_q16_min1(6, sc)
                 local db: surf.RoundedBoxSpec
-                db.x = x + pad + _gfx_scale_q16(8, sc)
+                db.x = x + pad + math.scale_q16(8, sc)
                 db.y = ry + ((row_h - dsz) >> 1)
                 db.width = dsz; db.height = dsz; db.radius_px = dsz >> 1; db._pad = 0
                 if hov then db.fill_top = 0xFFFFFFFF else db.fill_top = accent500 end
                 db.fill_bottom = db.fill_top; db.border_color = 0; db.highlight_color = 0
-                _gfx_draw_rounded(surf_dst, &db)
+                surf.draw_rounded_box(surf_dst, &db)
             end
             ls.y = ry
             if hov then ls.fg = 0xFFFFFFFF else ls.fg = tc.hb_fg end
@@ -7185,19 +6981,19 @@ _gfx_vec_render:
     function paint_ctx_menu(st: *const State, surf_dst: *blit.BlitSurface, res: *const RenderResources, tc: *const ThemeColors)
         if st.popover_mode ~= POP_CTX_MENU or st.tab_count == 0 then return end
         local sc: u32 = st.scale_q16
-        local x: i32 = _gfx_scale_q16(st.ctx_x, sc)
-        local y: i32 = _gfx_scale_q16(st.ctx_y, sc)
-        local w: i32 = _gfx_scale_min1(CTX_W_PT, sc)
-        local row_h: i32 = _gfx_scale_min1(CTX_ROW_H_PT, sc)
-        local sep_h: i32 = _gfx_scale_min1(CTX_SEP_H_PT, sc)
-        local pad: i32 = _gfx_scale_q16(CTX_PAD_PT, sc)
+        local x: i32 = math.scale_q16(st.ctx_x, sc)
+        local y: i32 = math.scale_q16(st.ctx_y, sc)
+        local w: i32 = math.scale_q16_min1(CTX_W_PT, sc)
+        local row_h: i32 = math.scale_q16_min1(CTX_ROW_H_PT, sc)
+        local sep_h: i32 = math.scale_q16_min1(CTX_SEP_H_PT, sc)
+        local pad: i32 = math.scale_q16(CTX_PAD_PT, sc)
         local h: i32 = (7 * row_h) + (2 * sep_h) + (pad * 2)
 
         local fr: BoxRect
         fr.x = x; fr.y = y; fr.w = w; fr.h = h; fr.rad = 0
         paint_pop_frame(surf_dst, tc, sc, &fr)
 
-        local accent500: u32 = _gfx_accent_shade(st.accent, color.SHADE_500 as u32)
+        local accent500: u32 = color.accent_shade(st.accent, color.SHADE_500 as u32)
         local ppem: u32 = ((12 * sc) + 512) >> 10
         local spem: u32 = ((10 * sc) + 512) >> 10
         local tab: *const TabDoc = &st.tabs[st.active_tab]
@@ -7210,15 +7006,15 @@ _gfx_vec_render:
             if idx >= 6 then ry += sep_h end
             if idx == 3 or idx == 6 then
                 local sy: i32 = ry - (sep_h >> 1)
-                blit.fill_rect(surf_dst, x + _gfx_scale_q16(10, sc), sy, w - _gfx_scale_q16(20, sc), _gfx_scale_min1(1, sc), tc.pop_border)
+                blit.fill_rect(surf_dst, x + math.scale_q16(10, sc), sy, w - math.scale_q16(20, sc), math.scale_q16_min1(1, sc), tc.pop_border)
             end
             local hov: bool = (st.popover_hover == (idx as i8))
             if hov then
                 local hbox: surf.RoundedBoxSpec
                 hbox.x = x + pad; hbox.y = ry; hbox.width = w - (pad * 2); hbox.height = row_h
-                hbox.radius_px = _gfx_scale_min1(4, sc); hbox._pad = 0
+                hbox.radius_px = math.scale_q16_min1(4, sc); hbox._pad = 0
                 hbox.fill_top = accent500; hbox.fill_bottom = accent500; hbox.border_color = 0; hbox.highlight_color = 0
-                _gfx_draw_rounded(surf_dst, &hbox)
+                surf.draw_rounded_box(surf_dst, &hbox)
             end
             local fg_l: u32 = tc.hb_fg
             local fg_s: u32 = tc.tab_fg_dim
@@ -7227,8 +7023,8 @@ _gfx_vec_render:
 
             local ls_l: LabelSpec
             ls_l.face = font.FACE_SANS_REGULAR as u32; ls_l.ppem_q6 = ppem
-            ls_l.x = x + pad + _gfx_scale_q16(8, sc); ls_l.y = ry
-            ls_l.w = w - (pad * 2) - _gfx_scale_q16(16, sc); ls_l.h = row_h
+            ls_l.x = x + pad + math.scale_q16(8, sc); ls_l.y = ry
+            ls_l.w = w - (pad * 2) - math.scale_q16(16, sc); ls_l.h = row_h
             ls_l.fg = fg_l; ls_l.align = 0
 
             local ls_r: LabelSpec
@@ -7290,9 +7086,9 @@ _gfx_vec_render:
         paint_gvec_preview(st, surf_dst, res, tc)
 
         local sc: u32 = st.scale_q16
-        local sx: i32 = _gfx_scale_q16(sidebar_cur_w_pt(st), sc)
-        local pw: i32 = _gfx_scale_q16(preview_cur_w_pt(st), sc)
-        local body_y: i32 = _gfx_scale_q16(editor_top_pt(st), sc)
+        local sx: i32 = math.scale_q16(sidebar_cur_w_pt(st), sc)
+        local pw: i32 = math.scale_q16(preview_cur_w_pt(st), sc)
+        local body_y: i32 = math.scale_q16(editor_top_pt(st), sc)
         local body_h: i32 = st.native_h - body_y - st.status_h_px
         local ed_r: i32 = st.native_w - pw
         if body_h <= 0 or ed_r <= sx then
@@ -7300,7 +7096,7 @@ _gfx_vec_render:
         end
 
         local gw: i32 = st.gutter_w_px
-        local sep_w: i32 = _gfx_scale_min1(1, sc)
+        local sep_w: i32 = math.scale_q16_min1(1, sc)
         local text_ox: i32 = sx + gw + st.pad_x_px
         local tab: *const TabDoc = &st.tabs[st.active_tab]
         local scroll_col: u32 = tab.scroll_col
@@ -7355,22 +7151,22 @@ _gfx_vec_render:
                 dp_g.cell_w = st.cell_w_px
                 dp_g._pad = 0
                 local num_w: i32 = (nlen as i32) * st.cell_w_px
-                local gx: i32 = sx + gw - _gfx_scale_q16(8, sc) - num_w
+                local gx: i32 = sx + gw - math.scale_q16(8, sc) - num_w
                 if gx < sx + 2 then gx = sx + 2 end
                 dp_g.x_q6 = gx << 6
-                _gfx_draw_text(res.fonts, surf_dst, &dp_g, &lnum_buf[0], nlen as u64)
+                font.draw_text(res.fonts, surf_dst, &dp_g, &lnum_buf[0], nlen as u64)
             end
 
             // Spec 13 GVEC red gutter diagnostic dot on error line
             if (ln as i32) == gvec_err_ln then
-                local dsz: i32 = _gfx_scale_min1(6, sc)
+                local dsz: i32 = math.scale_q16_min1(6, sc)
                 local edot: surf.RoundedBoxSpec
-                edot.x = sx + _gfx_scale_q16(4, sc)
+                edot.x = sx + math.scale_q16(4, sc)
                 edot.y = ry + ((st.cell_h_px - dsz) >> 1)
                 edot.width = dsz; edot.height = dsz; edot.radius_px = dsz >> 1; edot._pad = 0
                 edot.fill_top = tc.tok_error; edot.fill_bottom = tc.tok_error
                 edot.border_color = 0; edot.highlight_color = 0
-                _gfx_draw_rounded(surf_dst, &edot)
+                surf.draw_rounded_box(surf_dst, &edot)
             end
 
             blit.set_clip(surf_dst, sx + gw + sep_w, body_y, ed_r, body_y + body_h)
@@ -7412,11 +7208,11 @@ _gfx_vec_render:
                     if bx < ed_r then
                         local bpill: surf.RoundedBoxSpec
                         bpill.x = bx; bpill.y = ry + 1; bpill.width = st.cell_w_px; bpill.height = st.cell_h_px - 2
-                        bpill.radius_px = _gfx_scale_min1(2, sc); bpill._pad = 0
+                        bpill.radius_px = math.scale_q16_min1(2, sc); bpill._pad = 0
                         bpill.fill_top = tc.bracket_bg; bpill.fill_bottom = tc.bracket_bg
                         if st.bracket_mismatch ~= 0 then bpill.border_color = tc.bracket_err_fg else bpill.border_color = 0 end
                         bpill.highlight_color = 0
-                        _gfx_draw_bordered(surf_dst, &bpill)
+                        surf.draw_bordered_box(surf_dst, &bpill)
                     end
                 end
             end
@@ -7427,10 +7223,10 @@ _gfx_vec_render:
                     if bx2 < ed_r then
                         local bpill2: surf.RoundedBoxSpec
                         bpill2.x = bx2; bpill2.y = ry + 1; bpill2.width = st.cell_w_px; bpill2.height = st.cell_h_px - 2
-                        bpill2.radius_px = _gfx_scale_min1(2, sc); bpill2._pad = 0
+                        bpill2.radius_px = math.scale_q16_min1(2, sc); bpill2._pad = 0
                         bpill2.fill_top = tc.bracket_bg; bpill2.fill_bottom = tc.bracket_bg
                         bpill2.border_color = 0; bpill2.highlight_color = 0
-                        _gfx_draw_rounded(surf_dst, &bpill2)
+                        surf.draw_rounded_box(surf_dst, &bpill2)
                     end
                 end
             end
@@ -7474,7 +7270,7 @@ _gfx_vec_render:
                         local ux: i32 = text_ox + (((uc0 - scroll_col) as i32) * st.cell_w_px)
                         local uw: i32 = ((uc1 - uc0) as i32) * st.cell_w_px
                         if ux < ed_r and uw > 0 then
-                            local uh: i32 = _gfx_scale_min1(2, sc)
+                            local uh: i32 = math.scale_q16_min1(2, sc)
                             blit.fill_rect(surf_dst, ux, ry + st.cell_h_px - uh - 1, uw, uh, tc.tok_error)
                         end
                     end
@@ -7485,7 +7281,7 @@ _gfx_vec_render:
             if ln == tab.cursor_line and tab.cursor_col >= scroll_col then
                 local cx: i32 = text_ox + (((tab.cursor_col - scroll_col) as i32) * st.cell_w_px)
                 if cx < ed_r then
-                    local caret_w: i32 = _gfx_scale_min1(2, sc)
+                    local caret_w: i32 = math.scale_q16_min1(2, sc)
                     local caret_col: u32 = tc.tab_fg_dim
                     if st.focused ~= 0 then caret_col = tc.caret_fg end
                     blit.fill_rect(surf_dst, cx, ry + 1, caret_w, st.cell_h_px - 2, caret_col)
@@ -7507,25 +7303,25 @@ _gfx_vec_render:
         local px_pt: i32 = 0
         local pw_pt: i32 = 0
         status_pill_bounds(st, pill, &px_pt, &pw_pt)
-        local px: i32 = _gfx_scale_q16(px_pt, sc)
-        local pw: i32 = _gfx_scale_min1(pw_pt, sc)
+        local px: i32 = math.scale_q16(px_pt, sc)
+        local pw: i32 = math.scale_q16_min1(pw_pt, sc)
         if active or st.status_hover == pill then
             local pb: surf.RoundedBoxSpec
-            pb.x = px; pb.y = sy + _gfx_scale_q16(3, sc)
-            pb.width = pw; pb.height = sh - _gfx_scale_q16(6, sc)
-            pb.radius_px = _gfx_scale_min1(3, sc); pb._pad = 0
+            pb.x = px; pb.y = sy + math.scale_q16(3, sc)
+            pb.width = pw; pb.height = sh - math.scale_q16(6, sc)
+            pb.radius_px = math.scale_q16_min1(3, sc); pb._pad = 0
             if active then
                 if tc.dark ~= 0 then pb.fill_top = 0x26FFFFFF else pb.fill_top = 0x1E000000 end
             else
                 pb.fill_top = tc.side_hov
             end
             pb.fill_bottom = pb.fill_top; pb.border_color = 0; pb.highlight_color = 0
-            _gfx_draw_rounded(surf_dst, &pb)
+            surf.draw_rounded_box(surf_dst, &pb)
         end
         // Half-height 1 px vertical hairline separator after pills 1..3
         if pill < 4 then
-            local hx: i32 = px + pw + _gfx_scale_q16(4, sc)
-            blit.fill_rect(surf_dst, hx, sy + (sh >> 2), _gfx_scale_min1(1, sc), sh >> 1, tc.status_sep)
+            local hx: i32 = px + pw + math.scale_q16(4, sc)
+            blit.fill_rect(surf_dst, hx, sy + (sh >> 2), math.scale_q16_min1(1, sc), sh >> 1, tc.status_sep)
         end
     end
 
@@ -7536,11 +7332,11 @@ _gfx_vec_render:
         if sy < st.header_h_px then return end
 
         blit.fill_rect(surf_dst, 0, sy, st.native_w, sh, tc.status_bg)
-        local sep_h: i32 = _gfx_scale_min1(1, sc)
+        local sep_h: i32 = math.scale_q16_min1(1, sc)
         blit.fill_rect(surf_dst, 0, sy, st.native_w, sep_h, tc.status_sep)
 
         local ppem: u32 = ((11 * sc) + 512) >> 10
-        local pad: i32 = _gfx_scale_q16(10, sc)
+        local pad: i32 = math.scale_q16(10, sc)
 
         if st.tab_count > 0 then
             local tab: *const TabDoc = &st.tabs[st.active_tab]
@@ -7566,7 +7362,7 @@ _gfx_vec_render:
                 p1 = append_u32(&b1[0], p1, 47, se - ss)
                 p1 = append_str(&b1[0], p1, 47, " ch)", 4)
             end
-            ls.x = _gfx_scale_q16(px_pt, sc); ls.w = _gfx_scale_min1(pw_pt, sc)
+            ls.x = math.scale_q16(px_pt, sc); ls.w = math.scale_q16_min1(pw_pt, sc)
             draw_label(surf_dst, res, &ls, &b1[0], p1 as u64)
 
             // Pill 2: Indentation ("4 Spaces" / "2 Spaces" / "4 Tabs")
@@ -7579,13 +7375,13 @@ _gfx_vec_render:
             else
                 p2 = append_str(&b2[0], p2, 23, " Tabs", 5)
             end
-            ls.x = _gfx_scale_q16(px_pt, sc); ls.w = _gfx_scale_min1(pw_pt, sc)
+            ls.x = math.scale_q16(px_pt, sc); ls.w = math.scale_q16_min1(pw_pt, sc)
             draw_label(surf_dst, res, &ls, &b2[0], p2 as u64)
 
             // Pill 3: Language Badge Picker
             paint_status_pill_bg(st, surf_dst, tc, sy, 3, st.popover_mode == POP_LANG_PICKER)
             status_pill_bounds(st, 3, &px_pt, &pw_pt)
-            ls.x = _gfx_scale_q16(px_pt, sc); ls.w = _gfx_scale_min1(pw_pt, sc)
+            ls.x = math.scale_q16(px_pt, sc); ls.w = math.scale_q16_min1(pw_pt, sc)
             if tab.lang == LANG_LUA then draw_label(surf_dst, res, &ls, "Lua", 3)
             elseif tab.lang == LANG_HYDRO then draw_label(surf_dst, res, &ls, "Hydro", 5)
             elseif tab.lang == LANG_ASM then draw_label(surf_dst, res, &ls, "Kyogre ASM", 10)
@@ -7606,7 +7402,7 @@ _gfx_vec_render:
             else
                 p4 = append_str(&b4[0], p4, 23, "LF", 2)
             end
-            ls.x = _gfx_scale_q16(px_pt, sc); ls.w = _gfx_scale_min1(pw_pt, sc)
+            ls.x = math.scale_q16(px_pt, sc); ls.w = math.scale_q16_min1(pw_pt, sc)
             draw_label(surf_dst, res, &ls, &b4[0], p4 as u64)
 
             // Right-aligned live GVEC diagnostic LED or transient status
@@ -7633,17 +7429,17 @@ _gfx_vec_render:
                 local ls_r: LabelSpec
                 ls_r.face = font.FACE_SANS_REGULAR as u32; ls_r.ppem_q6 = ppem
                 ls_r.x = st.native_w >> 1; ls_r.y = sy
-                ls_r.w = (st.native_w >> 1) - pad - _gfx_scale_q16(12, sc); ls_r.h = sh
+                ls_r.w = (st.native_w >> 1) - pad - math.scale_q16(12, sc); ls_r.h = sh
                 ls_r.fg = rcol; ls_r.align = 2
                 draw_label(surf_dst, res, &ls_r, &rmsg[0], rlen as u64)
 
-                local dsz: i32 = _gfx_scale_min1(7, sc)
+                local dsz: i32 = math.scale_q16_min1(7, sc)
                 local led: surf.RoundedBoxSpec
                 led.x = st.native_w - pad - dsz
                 led.y = sy + ((sh - dsz) >> 1)
                 led.width = dsz; led.height = dsz; led.radius_px = dsz >> 1; led._pad = 0
                 led.fill_top = led_c; led.fill_bottom = led_c; led.border_color = 0; led.highlight_color = 0
-                _gfx_draw_rounded(surf_dst, &led)
+                surf.draw_rounded_box(surf_dst, &led)
                 return
             end
         end
