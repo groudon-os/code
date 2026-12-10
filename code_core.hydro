@@ -737,6 +737,9 @@ region text
         st.cell_w_px = cw
         st.cell_h_px = ch
         st.cell_ascent_px = asc
+        local min_gw: i32 = math.scale_q16_min1(GUTTER_WIDTH_PT, sc)
+        local dyn_gw: i32 = (cw * 4) + math.scale_q16_min1(16, sc)
+        if dyn_gw > min_gw then st.gutter_w_px = dyn_gw else st.gutter_w_px = min_gw end
         st.font_metrics_dirty = 0
         recompute_visible_lines(st)
         if st.tab_count > 0 then ensure_cursor_visible(st) end
@@ -3528,12 +3531,12 @@ region text
 
     function hit_header_control(st: *const State, lx: i32, ly: i32): u8
         if ly < 8 or ly >= 36 then return CTRL_NONE end
-        // Start group: Close, Sidebar, Open, New, Save
+        // Start group: Close, [8pt HIG gap], Sidebar, Open, New, Save
         if lx >= 6 and lx < 34 then return CTRL_CLOSE end
-        if lx >= 38 and lx < 66 then return CTRL_SIDEBAR end
-        if lx >= 70 and lx < 98 then return CTRL_OPEN end
-        if lx >= 102 and lx < 130 then return CTRL_NEW end
-        if st.tab_count > 0 and lx >= 134 and lx < 162 then return CTRL_SAVE end
+        if lx >= 46 and lx < 74 then return CTRL_SIDEBAR end
+        if lx >= 78 and lx < 106 then return CTRL_OPEN end
+        if lx >= 110 and lx < 138 then return CTRL_NEW end
+        if st.tab_count > 0 and lx >= 142 and lx < 170 then return CTRL_SAVE end
         // End group: Maximize, Settings Menu, Find, conditional Preview
         if lx >= st.log_w - 34 and lx < st.log_w - 6 then return CTRL_MAXIMIZE end
         if lx >= st.log_w - 66 and lx < st.log_w - 38 then return CTRL_MENU end
@@ -4097,7 +4100,7 @@ region text
             st.desired_cursor = proto.CURSOR_EW_RESIZE as u32
         elseif on_gvec_err_foot then
             st.desired_cursor = proto.CURSOR_POINTER as u32
-        elseif st.tab_count > 0 and ly >= ed_top and ly < ed_bot and lx >= sw + GUTTER_WIDTH_PT and lx < ed_right then
+        elseif st.tab_count > 0 and ly >= ed_top and ly < ed_bot and math.scale_q16(lx, st.scale_q16) >= math.scale_q16(sw, st.scale_q16) + st.gutter_w_px and lx < ed_right then
             st.desired_cursor = proto.CURSOR_TEXT as u32
         else
             st.desired_cursor = proto.CURSOR_DEFAULT as u32
@@ -4873,9 +4876,11 @@ region text
             scratch_ptr = res.scratch as u64,
             scratch_len = res.scratch_len,
             dst_x = ib.x, dst_y = ib.y, dst_width = ib.size, dst_height = ib.size,
-            tint_argb = ib.tint,
             ..0,
         }
+        if ((entry.flags as u32) & (vec.PACK_FLAG_SYMBOLIC as u32)) ~= 0 then
+            rspec.tint_argb = ib.tint
+        end
         if (entry.kind as u32) == (vec.PACK_KIND_DEFLATE as u32) then
             rspec.flags = vec.RENDER_DEFLATE as u32
         end
@@ -4983,15 +4988,21 @@ region text
             fl.x = x_cls; fl.fg = tc.hb_fg; draw_label(surf_dst, res, &fl, "x", 1)
         end
 
-        // 2. Sidebar Toggle (x=38..66)
-        local x_sb: i32 = math.scale_q16(38, sc)
+        // 2. Sidebar Toggle (x=46..74, +8pt HIG separation gap from Close)
+        local x_sb: i32 = math.scale_q16(46, sc)
         if st.sidebar_open ~= 0 or st.ctrl_hover == CTRL_SIDEBAR or (st.ctrl_press == CTRL_SIDEBAR and st.ctrl_inside ~= 0) then
             br.x = x_sb; br.rad = rad4
             paint_hb_pill(surf_dst, &br, dark, st.sidebar_open ~= 0)
         end
         ib.x = x_sb + ((btn_sz - icon_sz) >> 1)
         ib.tint = tc.hb_fg
-        if not draw_icon(surf_dst, res, "panel-left-symbolic", 19, &ib) then
+        local drew_sb: bool = false
+        if st.sidebar_open ~= 0 then
+            drew_sb = draw_icon(surf_dst, res, "pane-hide-symbolic", 18, &ib)
+        else
+            drew_sb = draw_icon(surf_dst, res, "pane-show-symbolic", 18, &ib)
+        end
+        if not drew_sb then
             local gpx: i32 = x_sb + math.scale_q16(6, sc)
             local gpy: i32 = btn_y + math.scale_q16(7, sc)
             local gpw: i32 = math.scale_q16_min1(16, sc)
@@ -5004,8 +5015,8 @@ region text
             blit.fill_rect(surf_dst, gpx + math.scale_q16_min1(5, sc), gpy, math.scale_q16_min1(1, sc), gph, tc.hb_fg)
         end
 
-        // 3. Open File (x=70..98)
-        local x_open: i32 = math.scale_q16(70, sc)
+        // 3. Open File (x=78..106)
+        local x_open: i32 = math.scale_q16(78, sc)
         if st.path_bar_mode == 1 or st.ctrl_hover == CTRL_OPEN or (st.ctrl_press == CTRL_OPEN and st.ctrl_inside ~= 0) then
             br.x = x_open; br.rad = rad4
             paint_hb_pill(surf_dst, &br, dark, st.path_bar_mode == 1 or (st.ctrl_press == CTRL_OPEN and st.ctrl_inside ~= 0))
@@ -5016,8 +5027,8 @@ region text
             fl.x = x_open; fl.fg = tc.hb_fg; draw_label(surf_dst, res, &fl, "O", 1)
         end
 
-        // 4. New Scratch File (x=102..130)
-        local x_new: i32 = math.scale_q16(102, sc)
+        // 4. New Scratch File (x=110..138)
+        local x_new: i32 = math.scale_q16(110, sc)
         if st.ctrl_hover == CTRL_NEW or (st.ctrl_press == CTRL_NEW and st.ctrl_inside ~= 0) then
             br.x = x_new; br.rad = rad4
             paint_hb_pill(surf_dst, &br, dark, st.ctrl_press == CTRL_NEW and st.ctrl_inside ~= 0)
@@ -5028,8 +5039,8 @@ region text
             fl.x = x_new; fl.fg = tc.hb_fg; draw_label(surf_dst, res, &fl, "+", 1)
         end
 
-        // 5. Save File (x=134..162) — Accent fill when modified, muted when clean/0-tabs/read-only
-        local x_save: i32 = math.scale_q16(134, sc)
+        // 5. Save File (x=142..170) — Accent fill when modified, muted when clean/0-tabs/read-only
+        local x_save: i32 = math.scale_q16(142, sc)
         local can_save: bool = (st.tab_count > 0 and st.tabs[st.active_tab].read_only == 0)
         local is_mod: bool = (can_save and st.tabs[st.active_tab].modified ~= 0)
         local save_fg: u32 = dim_fg
@@ -5152,7 +5163,7 @@ region text
         end
 
         // ---- Center: 2-line Document Title + Folder Subtitle (or single-line "Code" at 0 tabs) ----
-        local title_l: i32 = math.scale_q16(170, sc)
+        local title_l: i32 = math.scale_q16(178, sc)
         local title_r: i32 = math.scale_q16(right_lim_pt - 6, sc)
         if title_r > title_l + 24 then
             blit.set_clip(surf_dst, title_l, 0, title_r, hh)
@@ -5540,20 +5551,33 @@ region text
             end
 
             local ind_px: i32 = math.scale_q16(12 + ((it.indent as i32) * 14), sc)
+            local ico_sz: i32 = math.scale_q16_min1(16, sc)
+            local row_fg: u32 = tc.side_fg
+            if is_open then
+                row_fg = 0xFFFFFFFF
+            elseif it.is_dir ~= 0 then
+                row_fg = tc.side_dim
+            end
+            local tib: IconBox
+            tib.x = ind_px
+            tib.y = ry + ((row_h - ico_sz) >> 1)
+            tib.size = ico_sz
+            tib.tint = row_fg
+            if it.is_dir ~= 0 then
+                draw_icon(surf_dst, res, "folder-symbolic", 15, &tib)
+            else
+                draw_icon(surf_dst, res, "text-x-generic-symbolic", 23, &tib)
+            end
+
+            local txt_x: i32 = ind_px + ico_sz + math.scale_q16(6, sc)
             local ls_it: LabelSpec
             if it.is_dir ~= 0 then ls_it.face = font.FACE_SANS_SEMIBOLD as u32 else ls_it.face = font.FACE_SANS_REGULAR as u32 end
             ls_it.ppem_q6 = ppem
-            ls_it.x = ind_px
+            ls_it.x = txt_x
             ls_it.y = ry
-            ls_it.w = sw - ind_px - math.scale_q16(8, sc)
+            ls_it.w = sw - txt_x - math.scale_q16(8, sc)
             ls_it.h = row_h
-            if is_open then
-                ls_it.fg = 0xFFFFFFFF
-            elseif it.is_dir ~= 0 then
-                ls_it.fg = tc.side_dim
-            else
-                ls_it.fg = tc.side_fg
-            end
+            ls_it.fg = row_fg
             ls_it.align = 0
             draw_label(surf_dst, res, &ls_it, &it.name[0], it.name_len as u64)
 
@@ -6612,12 +6636,24 @@ region text
         lz.face = font.FACE_SANS_SEMIBOLD as u32
         lz.ppem_q6 = ((12 * sc) + 512) >> 10
         lz.y = zy; lz.h = zh; lz.fg = tc.hb_fg; lz.align = 1
-        lz.x = zx; lz.w = seg_w
-        draw_label(surf_dst, res, &lz, "-", 1)
+        local zico_sz: i32 = math.scale_q16_min1(16, sc)
+        local zib: IconBox
+        zib.y = zy + ((zh - zico_sz) >> 1)
+        zib.size = zico_sz
+        zib.tint = tc.hb_fg
+        zib.x = zx + ((seg_w - zico_sz) >> 1)
+        if not draw_icon(surf_dst, res, "zoom-out-symbolic", 17, &zib) then
+            lz.x = zx; lz.w = seg_w
+            draw_label(surf_dst, res, &lz, "-", 1)
+        end
         lz.x = zx + seg_w; lz.w = seg_w
         draw_label(surf_dst, res, &lz, &pct_buf[0], pp as u64)
-        lz.x = zx + (seg_w * 2); lz.w = zw - (seg_w * 2)
-        draw_label(surf_dst, res, &lz, "+", 1)
+        local zplus_w: i32 = zw - (seg_w * 2)
+        zib.x = zx + (seg_w * 2) + ((zplus_w - zico_sz) >> 1)
+        if not draw_icon(surf_dst, res, "zoom-in-symbolic", 16, &zib) then
+            lz.x = zx + (seg_w * 2); lz.w = zplus_w
+            draw_label(surf_dst, res, &lz, "+", 1)
+        end
 
         // Row 2: Follow System Style switch
         local ppem12: u32 = ((12 * sc) + 512) >> 10
